@@ -81,12 +81,21 @@ jobs:
           # Desempenho e I/O / Sync Tweaks
           echo "CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y" >> $FRAG
           echo "CONFIG_CPU_FREQ_GOV_PERFORMANCE=y" >> $FRAG
-          echo "CONFIG_ZRAM=y" >> $FRAG
-          echo "CONFIG_ZSMALLOC=y" >> $FRAG
           echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $FRAG
           echo "CONFIG_TCP_CONG_ADVANCED=y" >> $FRAG
           echo "CONFIG_TCP_CONG_BBR=y" >> $FRAG
           echo "CONFIG_DEFAULT_BBR=y" >> $FRAG
+          
+          # Otimizações Avançadas de ZRAM e Compactação
+          echo "CONFIG_ZRAM=y" >> $FRAG
+          echo "CONFIG_ZSMALLOC=y" >> $FRAG
+          echo "CONFIG_ZRAM_WRITEBACK=y" >> $FRAG
+          echo "CONFIG_ZRAM_MEMORY_TRACKING=y" >> $FRAG
+          echo "CONFIG_ZRAM_MULTI_COMP_PER_CPU=y" >> $FRAG
+          echo "CONFIG_CRYPTO_LZ4=y" >> $FRAG
+          echo "CONFIG_CRYPTO_LZ4HC=y" >> $FRAG
+          echo "CONFIG_CRYPTO_ZSTD=y" >> $FRAG
+          echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $FRAG
           
           # Otimizações de Sync / Sincronização de Escrita I/O
           echo "CONFIG_FS_SYNC=y" >> $FRAG
@@ -107,6 +116,17 @@ jobs:
           echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> $FRAG
           echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> $FRAG
           
+          # FUSE-BPF (Aceleração do Armazenamento Interno / /sdcard)
+          echo "CONFIG_BPF_SYSCALL=y" >> $FRAG
+          echo "CONFIG_NET_CLS_BPF=y" >> $FRAG
+          echo "CONFIG_BPF_JIT=y" >> $FRAG
+          echo "CONFIG_FUSE_FS=y" >> $FRAG
+          echo "CONFIG_FUSE_BPF=y" >> $FRAG
+          
+          # Baseband Guard (Proteção de Partição contra Corrupção de NVRAM/Modem)
+          echo "CONFIG_SECCOMP=y" >> $FRAG
+          echo "CONFIG_CMDLINE_PROTECT=y" >> $FRAG
+
           # ThinLTO estritamente mantido
           echo "CONFIG_THINLTO=y" >> $FRAG
           echo "CONFIG_LTO_CLANG_THIN=y" >> $FRAG
