@@ -37,7 +37,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-susfs-wireguard-v2-${{ github.run_id }}
+          key: ccache-gki-5.15-susfs-wireguard-v3-${{ github.run_id }}
           restore-keys: |
             ccache-gki-5.15-susfs-
             ccache-gki-5.15-
@@ -68,7 +68,7 @@ jobs:
             echo "obj-\$(CONFIG_KSU_SUSFS) += susfs/" >> drivers/kernelsu/Makefile || true
           fi
 
-      - name: Apply Custom Options via Fragment (ThinLTO Active + SUSFS, Sync & WireGuard)
+      - name: Apply Custom Options via Fragment (Full LTO + IO-Uring + F2FS Fastcaching)
         run: |
           cd gki_kernel/common
           
@@ -78,7 +78,7 @@ jobs:
           echo 'CONFIG_LOCALVERSION="-Zeus-GKI-Kernel"' > $FRAG
           echo 'CONFIG_LOCALVERSION_AUTO=n' >> $FRAG
           
-          # Desempenho e I/O / Sync Tweaks
+          # Desempenho de CPU e Agendadores
           echo "CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y" >> $FRAG
           echo "CONFIG_CPU_FREQ_GOV_PERFORMANCE=y" >> $FRAG
           echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $FRAG
@@ -97,7 +97,10 @@ jobs:
           echo "CONFIG_CRYPTO_ZSTD=y" >> $FRAG
           echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $FRAG
           
-          # Otimizações de Sync / Sincronização de Escrita I/O
+          # Otimizações de Armazenamento / IO-Uring & F2FS Fastcaching
+          echo "CONFIG_IO_URING=y" >> $FRAG
+          echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $FRAG
+          echo "CONFIG_F2FS_UNFAIR_RW_SEM=y" >> $FRAG
           echo "CONFIG_FS_SYNC=y" >> $FRAG
           echo "CONFIG_SYNC_FILE=y" >> $FRAG
           echo "CONFIG_PROFILING=y" >> $FRAG
@@ -127,14 +130,14 @@ jobs:
           echo "CONFIG_SECCOMP=y" >> $FRAG
           echo "CONFIG_CMDLINE_PROTECT=y" >> $FRAG
 
-          # ThinLTO estritamente mantido
-          echo "CONFIG_THINLTO=y" >> $FRAG
-          echo "CONFIG_LTO_CLANG_THIN=y" >> $FRAG
-          echo "# CONFIG_LTO_CLANG_FULL is not set" >> $FRAG
+          # ATIVAÇÃO DO FULL LTO (Substitui o ThinLTO anterior)
+          echo "CONFIG_LTO_CLANG_FULL=y" >> $FRAG
+          echo "CONFIG_THINLTO=n" >> $FRAG
+          echo "# CONFIG_LTO_CLANG_THIN is not set" >> $FRAG
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-      - name: Compile Optimized GKI Kernel (ThinLTO Serialized Fix)
+      - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
@@ -157,11 +160,10 @@ jobs:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
           
-          # A SOLUÇÃO DEFINITIVA PARA O TRAVAMENTO NO VMLINUX.O:
-          export LDFLAGS="-Wl,--threads=1 --thinlto-jobs=1"
-          export KBUILD_LDFLAGS="-Wl,--threads=1 --thinlto-jobs=1"
-          export LLVM_PARALLEL_LINK_JOBS=1
-          export THINLTO_JOBS=1
+          # CONTROLE DE MEMÓRIA PARA FULL LTO NO LINKER (Garante fusão completa sem estouro de RAM)
+          export LDFLAGS="-Wl,--threads=2"
+          export KBUILD_LDFLAGS="-Wl,--threads=2"
+          export LLVM_PARALLEL_LINK_JOBS=2
           
           ccache -s
           
