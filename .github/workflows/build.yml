@@ -18,7 +18,7 @@ jobs:
           sudo swapoff /swapfile || true
           sudo rm -f /swapfile
           
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 status=progress
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -160,10 +160,10 @@ jobs:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
           
-          # CONTROLE DE MEMÓRIA PARA FULL LTO NO LINKER (Garante fusão completa sem estouro de RAM)
-          export LDFLAGS="-Wl,--threads=2"
-          export KBUILD_LDFLAGS="-Wl,--threads=2"
-          export LLVM_PARALLEL_LINK_JOBS=2
+          # CONTROLE ESTRITO DE MEMÓRIA PARA O FULL LTO (Evita OOM / Killed)
+          export LDFLAGS="-Wl,--threads=1"
+          export KBUILD_LDFLAGS="-Wl,--threads=1"
+          export LLVM_PARALLEL_LINK_JOBS=1
           
           ccache -s
           
