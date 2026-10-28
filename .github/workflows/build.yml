@@ -179,7 +179,7 @@ jobs:
           # 1. Copia o binário cru do kernel gerado na compilação para o AnyKernel3
           cp gki_kernel/out/android13-5.15/dist/Image AnyKernel3/Image
           
-          # 2. Escreve o anykernel.sh personalizado para o Redmi Note 12 4G (topaz/tapas)
+          # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -220,8 +220,8 @@ jobs:
           # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
 
-          # boot install
-          dump_boot;
+          # boot install (Usa split_boot para evitar erros de ramdisk em GKI / Virtual_AB)
+          split_boot;
 
           # Escreve e empacota o novo kernel na partição boot
           write_boot;
