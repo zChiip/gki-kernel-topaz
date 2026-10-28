@@ -27,7 +27,7 @@ jobs:
       - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq
           
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
@@ -171,7 +171,7 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3 & Generate Initramfs / Zip
+      - name: Package AnyKernel3 & Download Matching KernelSU APK
         run: |
           cd $GITHUB_WORKSPACE
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
@@ -230,6 +230,17 @@ jobs:
           # 3. Compacta o pacote AnyKernel3 em formato ZIP
           cd AnyKernel3
           zip -r9 "../Zeus-GKI-v3.0-FullLTO-Topaz.zip" * -x .git README.md
+          cd ..
+
+          # 4. Descarrega automaticamente o APK oficial correspondente do KernelSU mais recente
+          echo "A descarregar o APK oficial do KernelSU..."
+          KSU_APK_URL=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url')
+          if [ ! -z "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
+            curl -L -o KernelSU-Manager.apk "$KSU_APK_URL"
+            echo "APK do KernelSU descarregado com sucesso!"
+          else
+            echo "Aviso: Não foi possível obter o APK automaticamente, mas o kernel está compilado."
+          fi
 
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
@@ -237,6 +248,7 @@ jobs:
           name: Zeus-GKI-Kernel_KernelSU_SUSFS_WireGuard
           path: |
             Zeus-GKI-v3.0-FullLTO-Topaz.zip
+            KernelSU-Manager.apk
             gki_kernel/out/android13-5.15/dist/Image*
             gki_kernel/out/android13-5.15/dist/initramfs.img
             gki_kernel/out/android13-5.15/dist/*.dtb
