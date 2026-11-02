@@ -68,17 +68,22 @@ jobs:
             echo "obj-\$(CONFIG_KSU_SUSFS) += susfs/" >> drivers/kernelsu/Makefile || true
           fi
 
-      - name: Apply Custom Options via Fragment (Full LTO + IO-Uring + F2FS Fastcaching)
+      - name: Gerar Fragmento zchip_optimize.fragment
         run: |
           cd gki_kernel/common
-          
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
           
-          # Força o nome personalizado e desativa o sufixo automático
+          # Identificação da Versão
           echo 'CONFIG_LOCALVERSION="-Zeus-GKI-Kernel"' > $FRAG
           echo 'CONFIG_LOCALVERSION_AUTO=n' >> $FRAG
           
-          # Desempenho de CPU e Agendadores
+          # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
+          echo "CONFIG_MSM_KGSL=y" >> $FRAG
+          echo 'CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"' >> $FRAG
+          echo "CONFIG_MSM_KGSL_TRACE=n" >> $FRAG
+          echo "CONFIG_KGSL_RECLAIM_ON_FREE=y" >> $FRAG
+          
+          # 2. DESEMPENHO DE CPU E AGENDADORES
           echo "CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y" >> $FRAG
           echo "CONFIG_CPU_FREQ_GOV_PERFORMANCE=y" >> $FRAG
           echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $FRAG
@@ -86,7 +91,7 @@ jobs:
           echo "CONFIG_TCP_CONG_BBR=y" >> $FRAG
           echo "CONFIG_DEFAULT_BBR=y" >> $FRAG
           
-          # Otimizações Avançadas de ZRAM e Compactação
+          # 3. MULTITAREFA & ZRAM (COMPRESSÃO LZ4)
           echo "CONFIG_ZRAM=y" >> $FRAG
           echo "CONFIG_ZSMALLOC=y" >> $FRAG
           echo "CONFIG_ZRAM_WRITEBACK=y" >> $FRAG
@@ -96,8 +101,9 @@ jobs:
           echo "CONFIG_CRYPTO_LZ4HC=y" >> $FRAG
           echo "CONFIG_CRYPTO_ZSTD=y" >> $FRAG
           echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $FRAG
+          echo "# CONFIG_ZRAM_DEF_COMP_ZSTD is not set" >> $FRAG
           
-          # Otimizações de Armazenamento / IO-Uring & F2FS Fastcaching
+          # 4. OTIMIZAÇÕES DE ARMAZENAMENTO / IO-URING & F2FS
           echo "CONFIG_IO_URING=y" >> $FRAG
           echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $FRAG
           echo "CONFIG_F2FS_UNFAIR_RW_SEM=y" >> $FRAG
@@ -105,12 +111,12 @@ jobs:
           echo "CONFIG_SYNC_FILE=y" >> $FRAG
           echo "CONFIG_PROFILING=y" >> $FRAG
           
-          # Otimizações de Rede e WireGuard Nativo
+          # 5. OTIMIZAÇÕES DE REDE E WIREGUARD NATIVO
           echo "CONFIG_WIREGUARD=y" >> $FRAG
           echo "CONFIG_NET_CLS_ACT=y" >> $FRAG
           echo "CONFIG_NET_SCH_INGRESS=y" >> $FRAG
           
-          # Opções do SUSFS
+          # 6. OPÇÕES DO SUSFS
           echo "CONFIG_KSU_SUSFS=y" >> $FRAG
           echo "CONFIG_KSU_SUSFS_HAS_ALLOWED_PATH_MODIFY=y" >> $FRAG
           echo "CONFIG_KSU_SUSFS_AUTO_MOUNT_BY_KSU=y" >> $FRAG
@@ -119,18 +125,18 @@ jobs:
           echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> $FRAG
           echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> $FRAG
           
-          # FUSE-BPF (Aceleração do Armazenamento Interno / /sdcard)
+          # 7. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           echo "CONFIG_BPF_SYSCALL=y" >> $FRAG
           echo "CONFIG_NET_CLS_BPF=y" >> $FRAG
           echo "CONFIG_BPF_JIT=y" >> $FRAG
           echo "CONFIG_FUSE_FS=y" >> $FRAG
           echo "CONFIG_FUSE_BPF=y" >> $FRAG
           
-          # Baseband Guard (Proteção de Partição contra Corrupção de NVRAM/Modem)
+          # 8. SEGURANÇA E PROTEÇÃO DE BASEBAND
           echo "CONFIG_SECCOMP=y" >> $FRAG
           echo "CONFIG_CMDLINE_PROTECT=y" >> $FRAG
 
-          # ATIVAÇÃO DO FULL LTO (Substitui o ThinLTO anterior)
+          # 9. ATIVAÇÃO DO FULL LTO
           echo "CONFIG_LTO_CLANG_FULL=y" >> $FRAG
           echo "CONFIG_THINLTO=n" >> $FRAG
           echo "# CONFIG_LTO_CLANG_THIN is not set" >> $FRAG
