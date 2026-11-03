@@ -28,7 +28,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq
-          
+
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
@@ -151,7 +151,7 @@ jobs:
           
           cd gki_kernel/common
           
-          # Força o setlocalversion a retornar estritamente a tua tag personalizada
+          # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-GKI-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
@@ -170,6 +170,7 @@ jobs:
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
+          export LLVM_PARALLEL_COMPILE_JOBS=2
           
           ccache -s
           
