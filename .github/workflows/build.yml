@@ -7,23 +7,27 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Free Disk Space & Setup Swap (32GB)
+      - name: Free Disk Space & Setup Swap (24GB)
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /opt/ghc
           sudo rm -rf "/usr/local/share/boost"
           sudo rm -rf "$AGENT_TOOLSDIRECTORY"
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/android
           sudo apt-get clean
+          sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
           
           sudo swapoff -a || true
           sudo rm -f /swapfile
           
-          # Configura 32GB de Swap para suportar a linkagem do Full LTO
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=32768 status=progress
+          # Configura 24GB de Swap (24576 MB) - Equilíbrio ideal entre folga para o LTO e espaço em disco
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
           free -h
+          df -h
 
       - name: Setup Build Environment & Dependencies
         run: |
