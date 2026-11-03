@@ -7,7 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Free Disk Space & Setup Swap
+      - name: Free Disk Space & Setup Swap (32GB)
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /opt/ghc
@@ -15,10 +15,11 @@ jobs:
           sudo rm -rf "$AGENT_TOOLSDIRECTORY"
           sudo apt-get clean
           
-          sudo swapoff /swapfile || true
+          sudo swapoff -a || true
           sudo rm -f /swapfile
           
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=progress
+          # Configura 32GB de Swap para suportar a linkagem do Full LTO
+          sudo dd if=/dev/zero of=/swapfile bs=1M count=32768 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
           sudo swapon /swapfile
@@ -166,7 +167,7 @@ jobs:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
           
-          # CONTROLE ESTRITO DE MEMÓRIA PARA O FULL LTO (Evita OOM / Killed)
+          # CONTROLE DE MEMÓRIA PARA O FULL LTO
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
