@@ -252,6 +252,4 @@ jobs:
           path: |
             Zeus-Jack-v3.0-FullLTO-Topaz.zip
             KernelSU-Manager.apk
-            gki_kernel/out/android13-5.15/dist/Image*
-            gki_kernel/out/android13-5.15/dist/initramfs.img
-            gki_kernel/out/android13-5.15/dist/*.dtb
+            gki_kernel/out/android13-5.15/dist/Image
