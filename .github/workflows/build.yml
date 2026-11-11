@@ -79,7 +79,7 @@ jobs:
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
           
           # Identificação da Versão
-          echo 'CONFIG_LOCALVERSION="-Zeus-GKI-Kernel"' > $FRAG
+          echo 'CONFIG_LOCALVERSION="-Zeus-Jack-Kernel"' > $FRAG
           echo 'CONFIG_LOCALVERSION_AUTO=n' >> $FRAG
           
           # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
@@ -96,7 +96,7 @@ jobs:
           echo "CONFIG_TCP_CONG_BBR=y" >> $FRAG
           echo "CONFIG_DEFAULT_BBR=y" >> $FRAG
           
-          # 3. MULTITAREFA & ZRAM (COMPRESSÃO LZ4)
+          # 3. MULTITAREFA & ZRAM (OTIMIZADO ZSTD/LZ4)
           echo "CONFIG_ZRAM=y" >> $FRAG
           echo "CONFIG_ZSMALLOC=y" >> $FRAG
           echo "CONFIG_ZRAM_WRITEBACK=y" >> $FRAG
@@ -106,7 +106,6 @@ jobs:
           echo "CONFIG_CRYPTO_LZ4HC=y" >> $FRAG
           echo "CONFIG_CRYPTO_ZSTD=y" >> $FRAG
           echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $FRAG
-          echo "# CONFIG_ZRAM_DEF_COMP_ZSTD is not set" >> $FRAG
           
           # 4. OTIMIZAÇÕES DE ARMAZENAMENTO / IO-URING & F2FS
           echo "CONFIG_IO_URING=y" >> $FRAG
@@ -158,7 +157,7 @@ jobs:
           
           # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
-          echo 'echo "-Zeus-GKI-Kernel"' >> scripts/setlocalversion
+          echo 'echo "-Zeus-Jack-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
           
           cd ..
@@ -197,9 +196,8 @@ jobs:
           ## osm0sis @ xda-developers
 
           ### AnyKernel setup
-          # global properties
           properties() { '
-          kernel.string=Zeus GKI Kernel v3.0 (Full LTO + KernelSU)
+          kernel.string=Zeus Jack Kernel v3.0 (Full LTO + KernelSU)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -215,33 +213,26 @@ jobs:
           supported.vendorpatchlevels=
           '; } # end properties
 
-
-          ### AnyKernel install
-          ## boot files attributes
           boot_attributes() {
           set_perm_recursive 0 0 755 644 $RAMDISK/*;
           set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
           } # end attributes
 
-          # boot shell variables
           BLOCK=/dev/block/bootdevice/by-name/boot;
           IS_SLOT_DEVICE=0;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=auto;
 
-          # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh;
 
-          # boot install (Usa split_boot para evitar erros de ramdisk em GKI / Virtual_AB)
           split_boot;
 
-          # Escreve e empacota o novo kernel na partição boot
           write_boot;
           EOF
 
           # 3. Compacta o pacote AnyKernel3 em formato ZIP
           cd AnyKernel3
-          zip -r9 "../Zeus-GKI-v3.0-FullLTO-Topaz.zip" * -x .git README.md
+          zip -r9 "../Zeus-Jack-v3.0-FullLTO-Topaz.zip" * -x .git README.md
           cd ..
 
           # 4. Descarrega automaticamente o APK oficial correspondente do KernelSU mais recente
@@ -257,9 +248,9 @@ jobs:
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-GKI-Kernel_KernelSU_SUSFS_WireGuard
+          name: Zeus-Jack-Kernel-5.15_KernelSU_SUSFS_WireGuard
           path: |
-            Zeus-GKI-v3.0-FullLTO-Topaz.zip
+            Zeus-Jack-v3.0-FullLTO-Topaz.zip
             KernelSU-Manager.apk
             gki_kernel/out/android13-5.15/dist/Image*
             gki_kernel/out/android13-5.15/dist/initramfs.img
