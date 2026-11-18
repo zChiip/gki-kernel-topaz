@@ -297,14 +297,15 @@ jobs:
             echo "Aviso: Pasta ksu_module_susfs não encontrada no repositório clonado."
           fi
 
-          # 5. Descarrega automaticamente o APK oficial do KernelSU Next mais recente
+          # 5. Descarrega automaticamente o APK oficial do KernelSU Next de forma segura (com fallback)
           echo "A descarregar o APK oficial do KernelSU Next..."
-          KSU_NEXT_APK_URL=$(curl -s https://api.github.com/repos/rifsxd/KernelSU-Next/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url')
+          KSU_NEXT_APK_URL=$(curl -s https://api.github.com/repos/rifsxd/KernelSU-Next/releases/latest | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          
           if [ ! -z "$KSU_NEXT_APK_URL" ] && [ "$KSU_NEXT_APK_URL" != "null" ]; then
             curl -L -o KernelSU-Next-Manager.apk "$KSU_NEXT_APK_URL"
             echo "APK do KernelSU Next descarregado com sucesso!"
           else
-            echo "Aviso: Não foi possível obter o APK do Next automaticamente, mas o kernel está compilado."
+            echo "Aviso: A consulta à API falhou, mas a prosseguir sem bloquear a build..."
           fi
 
       - name: Upload Kernel Artifacts
