@@ -60,13 +60,16 @@ jobs:
           # 1. Injeta o KernelSU Next (rifsxd/KernelSU-Next)
           curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
           
-          # 2. Clona o repositório do SUSFS de forma segura (GitLab primário com fallback para GitHub)
-          if ! git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
-            echo "GitLab indisponível, a tentar o mirror do GitHub..."
+          # 2. Clona o repositório do SUSFS de forma segura sem quebrar o pipeline em caso de 404
+          set +e
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo
+          if [ $? -ne 0 ]; then
+            echo "GitLab indisponível, a tentar o mirror oficial do GitHub..."
             git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
+          set -e
           
-          # 3. Verifica e copia os arquivos do SUSFS se a pasta existir
+          # 3. Verifica, aplica patches e preserva o módulo oficial do SUSFS
           if [ -d "susfs_repo" ]; then
             cd susfs_repo
             git checkout $(git branch -a | grep -E "5.15|android13" | head -n 1 | tr -d ' *') || true
@@ -84,6 +87,11 @@ jobs:
             
             # 5. Aplica o patch principal no kernel 5.15
             patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch || true
+            
+            # 6. Salva o diretório do módulo oficial do SUSFS no workspace para empacotamento final
+            if [ -d "susfs_repo/ksu_module_susfs" ]; then
+              cp -r susfs_repo/ksu_module_susfs "$GITHUB_WORKSPACE/susfs_module_src"
+            fi
             
             rm -rf susfs_repo
           fi
@@ -202,7 +210,7 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3 & Download KernelSU Next APK
+      - name: Package AnyKernel3, SUSFS Module & Download KernelSU Next APK
         run: |
           cd $GITHUB_WORKSPACE
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
@@ -250,12 +258,22 @@ jobs:
           write_boot;
           EOF
 
-          # 3. Compacta o pacote AnyKernel3 em formato ZIP
+          # 3. Compacta o pacote AnyKernel3 com o nome solicitado
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-v3.0-FullLTO-Topaz.zip" * -x .git README.md
+          zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Descarrega automaticamente o APK oficial do KernelSU Next mais recente
+          # 4. Compacta o módulo oficial do SUSFS (simonpunk/susfs4ksu)
+          if [ -d "susfs_module_src" ]; then
+            cd susfs_module_src
+            zip -r9 "../susfs4ksu-module.zip" *
+            cd ..
+            echo "Módulo oficial do SUSFS empacotado com sucesso!"
+          else
+            echo "Aviso: Pasta ksu_module_susfs não encontrada no repositório clonado."
+          fi
+
+          # 5. Descarrega automaticamente o APK oficial do KernelSU Next mais recente
           echo "A descarregar o APK oficial do KernelSU Next..."
           KSU_NEXT_APK_URL=$(curl -s https://api.github.com/repos/rifsxd/KernelSU-Next/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url')
           if [ ! -z "$KSU_NEXT_APK_URL" ] && [ "$KSU_NEXT_APK_URL" != "null" ]; then
@@ -270,6 +288,7 @@ jobs:
         with:
           name: Zeus-Kernel-5.15_KernelSU-Next_SUSFS_WireGuard
           path: |
-            Zeus-Kernel-v3.0-FullLTO-Topaz.zip
+            Zeus-Kernel-Anykernel.zip
+            susfs4ksu-module.zip
             KernelSU-Next-Manager.apk
             gki_kernel/out/android13-5.15/dist/Image
