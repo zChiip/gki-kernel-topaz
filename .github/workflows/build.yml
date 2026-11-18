@@ -60,14 +60,12 @@ jobs:
           # 1. Injeta o KernelSU Next (rifsxd/KernelSU-Next)
           curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
           
-          # 2. Clona o repositório do SUSFS de forma segura sem quebrar o pipeline em caso de 404
-          set +e
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo
-          if [ $? -ne 0 ]; then
-            echo "GitLab indisponível, a tentar o mirror oficial do GitHub..."
+          # 2. Clona o repositório do SUSFS com proteção contra erro 404 e fallback limpo
+          rm -rf susfs_repo
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo || echo "GitLab falhou, a tentar o GitHub..."
+          if [ ! -d "susfs_repo" ]; then
             git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
-          set -e
           
           # 3. Verifica, aplica patches e preserva o módulo oficial do SUSFS
           if [ -d "susfs_repo" ]; then
