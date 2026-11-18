@@ -60,8 +60,11 @@ jobs:
           # 1. Injeta o KernelSU Next (rifsxd/KernelSU-Next)
           curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
           
-          # 2. Clona o repositório do SUSFS do simonpunk (com fallback para GitHub caso o GitLab oscile)
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo || git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
+          # 2. Clona o repositório do SUSFS de forma segura (GitLab primário com fallback para GitHub)
+          if ! git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
+            echo "GitLab indisponível, a tentar o mirror do GitHub..."
+            git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
+          fi
           
           # 3. Verifica e copia os arquivos do SUSFS se a pasta existir
           if [ -d "susfs_repo" ]; then
@@ -72,7 +75,7 @@ jobs:
             cp -r susfs_repo/kernel_patches/fs/* fs/ || true
             cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
             
-            # 4. Aplica o patch no KernelSU se houver compatibilidade
+            # 4. Aplica o patch no KernelSU Next
             if [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
               cd drivers/kernelsu
               patch -p1 --fuzz=3 < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
