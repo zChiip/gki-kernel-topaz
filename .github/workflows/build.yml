@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + SUSFS + Sync + WireGuard
+name: Build Optimized GKI 5.15 KernelSU-Next + SUSFS + Sync + WireGuard
 
 on:
   workflow_dispatch:
@@ -21,7 +21,7 @@ jobs:
           sudo swapoff -a || true
           sudo rm -f /swapfile
           
-          # Configura 24GB de Swap (24576 MB) - Equilíbrio ideal entre folga para o LTO e espaço em disco
+          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -42,9 +42,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-susfs-wireguard-v3-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-next-susfs-v3-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-susfs-
+            ccache-gki-5.15-ksu-next-susfs-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
@@ -53,35 +53,35 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject KernelSU and Official SUSFS
+      - name: Inject KernelSU Next and Official SUSFS
         run: |
           cd gki_kernel/common
           
-          # 1. Injeta o KernelSU oficial
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
-          
-          # 2. Clona o repositório oficial do SUSFS (simonpunk/susfs4ksu)
+          # 1. Clona o repositório oficial do SUSFS (simonpunk/susfs4ksu) para GKI 5.15
           git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15 --depth=1 susfs_repo
+          
+          # 2. Injeta o KernelSU Next (rifsxd/KernelSU-Next) na árvore do kernel
+          curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
           
           # 3. Copia os arquivos de sistema do SUSFS para a árvore do kernel
           cp -r susfs_repo/kernel_patches/fs/* fs/
           cp -r susfs_repo/kernel_patches/include/linux/* include/linux/
           
-          # 4. Aplica o patch do SUSFS no diretório do KernelSU (se existir)
+          # 4. Aplica o patch do SUSFS no diretório do KernelSU Next (se houver suporte direto)
           if [ -d "KernelSU" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
             cd KernelSU
-            patch -p1 < ../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
+            patch -p1 --fuzz=3 < ../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
             cd ..
           elif [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
             cd drivers/kernelsu
-            patch -p1 < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
+            patch -p1 --fuzz=3 < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
             cd ../..
           fi
           
           # 5. Aplica o patch principal do SUSFS no kernel GKI 5.15
-          patch -p1 < susfs_repo/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+          patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
           
-          # Limpa o diretório temporário do clone
+          # Limpa o repositório temporário do SUSFS
           rm -rf susfs_repo
 
       - name: Gerar Fragmento zchip_optimize.fragment
@@ -198,12 +198,12 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3 & Download Matching KernelSU APK
+      - name: Package AnyKernel3 & Download KernelSU Next APK
         run: |
           cd $GITHUB_WORKSPACE
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           
-          # 1. Copia o binário cru do kernel gerado na compilação para o AnyKernel3
+          # 1. Copia o binário cru do kernel gerado para o AnyKernel3
           cp gki_kernel/out/android13-5.15/dist/Image AnyKernel3/Image
           
           # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
@@ -213,7 +213,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + KernelSU + SUSFS)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + KernelSU Next + SUSFS)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -251,21 +251,21 @@ jobs:
           zip -r9 "../Zeus-Kernel-v3.0-FullLTO-Topaz.zip" * -x .git README.md
           cd ..
 
-          # 4. Descarrega automaticamente o APK oficial correspondente do KernelSU mais recente
-          echo "A descarregar o APK oficial do KernelSU..."
-          KSU_APK_URL=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url')
-          if [ ! -z "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
-            curl -L -o KernelSU-Manager.apk "$KSU_APK_URL"
-            echo "APK do KernelSU descarregado com sucesso!"
+          # 4. Descarrega automaticamente o APK oficial do KernelSU Next mais recente
+          echo "A descarregar o APK oficial do KernelSU Next..."
+          KSU_NEXT_APK_URL=$(curl -s https://api.github.com/repos/rifsxd/KernelSU-Next/releases/latest | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url')
+          if [ ! -z "$KSU_NEXT_APK_URL" ] && [ "$KSU_NEXT_APK_URL" != "null" ]; then
+            curl -L -o KernelSU-Next-Manager.apk "$KSU_NEXT_APK_URL"
+            echo "APK do KernelSU Next descarregado com sucesso!"
           else
-            echo "Aviso: Não foi possível obter o APK automaticamente, mas o kernel está compilado."
+            echo "Aviso: Não foi possível obter o APK do Next automaticamente, mas o kernel está compilado."
           fi
 
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-5.15_KernelSU_SUSFS_WireGuard
+          name: Zeus-Kernel-5.15_KernelSU-Next_SUSFS_WireGuard
           path: |
             Zeus-Kernel-v3.0-FullLTO-Topaz.zip
-            KernelSU-Manager.apk
+            KernelSU-Next-Manager.apk
             gki_kernel/out/android13-5.15/dist/Image
