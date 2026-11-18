@@ -57,20 +57,38 @@ jobs:
         run: |
           cd gki_kernel/common
           
-          # 1. Injeta o KernelSU Next (rifsxd/KernelSU-Next)
-          curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
+          # 1. Injeta o KernelSU Next testando as branches ativas com -f (fail-fast contra 404)
+          KSU_INSTALLED=0
+          for BRANCH in next main dev; do
+            if curl -fLSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/${BRANCH}/kernel/setup.sh" -o ksu_setup.sh; then
+              echo "Setup do KernelSU Next encontrado na branch: ${BRANCH}"
+              bash ksu_setup.sh
+              rm -f ksu_setup.sh
+              KSU_INSTALLED=1
+              break
+            fi
+          done
           
-          # 2. Clona o repositório do SUSFS com proteção contra erro 404 e fallback limpo
+          if [ "$KSU_INSTALLED" -eq 0 ]; then
+            echo "Erro crítico: Não foi possível baixar o setup.sh do KernelSU Next."
+            exit 1
+          fi
+          
+          # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
           rm -rf susfs_repo
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo || echo "GitLab falhou, a tentar o GitHub..."
-          if [ ! -d "susfs_repo" ]; then
-            git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
+          if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
+            echo "GitLab indisponível, clonando do mirror oficial no GitHub..."
+            git clone --depth=1 https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
           
           # 3. Verifica, aplica patches e preserva o módulo oficial do SUSFS
           if [ -d "susfs_repo" ]; then
             cd susfs_repo
-            git checkout $(git branch -a | grep -E "5.15|android13" | head -n 1 | tr -d ' *') || true
+            TARGET_BRANCH=$(git branch -a | grep -E "5.15|android13" | head -n 1 | sed 's/remotes\/origin\///' | tr -d ' *')
+            if [ -n "$TARGET_BRANCH" ]; then
+              git fetch origin "$TARGET_BRANCH" --depth=1 || true
+              git checkout "$TARGET_BRANCH" || true
+            fi
             cd ..
             
             cp -r susfs_repo/kernel_patches/fs/* fs/ || true
@@ -84,14 +102,17 @@ jobs:
             fi
             
             # 5. Aplica o patch principal no kernel 5.15
-            patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch || true
+            patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch
             
-            # 6. Salva o diretório do módulo oficial do SUSFS no workspace para empacotamento final
+            # 6. Salva o diretório do módulo oficial do SUSFS no workspace
             if [ -d "susfs_repo/ksu_module_susfs" ]; then
               cp -r susfs_repo/ksu_module_susfs "$GITHUB_WORKSPACE/susfs_module_src"
             fi
             
             rm -rf susfs_repo
+          else
+            echo "Erro crítico: Falha ao clonar o repositório SUSFS."
+            exit 1
           fi
 
       - name: Gerar Fragmento zchip_optimize.fragment
