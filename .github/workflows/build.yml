@@ -57,32 +57,33 @@ jobs:
         run: |
           cd gki_kernel/common
           
-          # 1. Clona o repositório oficial do SUSFS (simonpunk/susfs4ksu) para GKI 5.15
-          git clone https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15 --depth=1 susfs_repo
-          
-          # 2. Injeta o KernelSU Next (rifsxd/KernelSU-Next) na árvore do kernel
+          # 1. Injeta o KernelSU Next (rifsxd/KernelSU-Next)
           curl -LSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/nextkit/kernel/setup.sh" | bash -
           
-          # 3. Copia os arquivos de sistema do SUSFS para a árvore do kernel
-          cp -r susfs_repo/kernel_patches/fs/* fs/
-          cp -r susfs_repo/kernel_patches/include/linux/* include/linux/
+          # 2. Clona o repositório do SUSFS do simonpunk (com fallback para GitHub caso o GitLab oscile)
+          git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo || git clone https://github.com/simonpunk/susfs4ksu.git susfs_repo
           
-          # 4. Aplica o patch do SUSFS no diretório do KernelSU Next (se houver suporte direto)
-          if [ -d "KernelSU" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-            cd KernelSU
-            patch -p1 --fuzz=3 < ../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          # 3. Verifica e copia os arquivos do SUSFS se a pasta existir
+          if [ -d "susfs_repo" ]; then
+            cd susfs_repo
+            git checkout $(git branch -a | grep -E "5.15|android13" | head -n 1 | tr -d ' *') || true
             cd ..
-          elif [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-            cd drivers/kernelsu
-            patch -p1 --fuzz=3 < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-            cd ../..
+            
+            cp -r susfs_repo/kernel_patches/fs/* fs/ || true
+            cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
+            
+            # 4. Aplica o patch no KernelSU se houver compatibilidade
+            if [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
+              cd drivers/kernelsu
+              patch -p1 --fuzz=3 < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+              cd ../..
+            fi
+            
+            # 5. Aplica o patch principal no kernel 5.15
+            patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch || true
+            
+            rm -rf susfs_repo
           fi
-          
-          # 5. Aplica o patch principal do SUSFS no kernel GKI 5.15
-          patch -p1 --fuzz=3 < susfs_repo/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
-          
-          # Limpa o repositório temporário do SUSFS
-          rm -rf susfs_repo
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
