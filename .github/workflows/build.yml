@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU-Next + SUSFS + Sync + WireGuard
+name: Build Optimized GKI 5.15 KernelSU + SUSFS + KPM + WireGuard
 
 on:
   workflow_dispatch:
@@ -42,46 +42,40 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-next-susfs-v3-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-official-susfs-kpm-v3-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-next-susfs-
+            ccache-gki-5.15-ksu-official-susfs-kpm-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
         run: |
-          mkdir gki_kernel && cd gki_kernel
+          mkdir -p gki_kernel && cd gki_kernel
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject KernelSU Next and Official SUSFS
+      - name: Inject Official KernelSU and SUSFS
         run: |
           cd gki_kernel/common
           
-          # 1. Injeta o KernelSU Next testando as branches ativas com -f (fail-fast contra 404)
-          KSU_INSTALLED=0
-          for BRANCH in next main dev; do
-            if curl -fLSs "https://raw.githubusercontent.com/rifsxd/KernelSU-Next/${BRANCH}/kernel/setup.sh" -o ksu_setup.sh; then
-              echo "Setup do KernelSU Next encontrado na branch: ${BRANCH}"
-              bash ksu_setup.sh
-              rm -f ksu_setup.sh
-              KSU_INSTALLED=1
-              break
-            fi
-          done
-          
-          if [ "$KSU_INSTALLED" -eq 0 ]; then
-            echo "Erro crítico: Não foi possível baixar o setup.sh do KernelSU Next."
+          # Remove vestígios antigos caso existam
+          rm -rf KernelSU drivers/kernelsu susfs_repo
+
+          # 1. Injeta o KernelSU oficial (branch main)
+          curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s main
+
+          if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
+            echo "Erro crítico: Falha ao injetar o KernelSU oficial."
             exit 1
           fi
-          
+          echo "KernelSU oficial (tiann/KernelSU) injetado com sucesso!"
+
           # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
-          rm -rf susfs_repo
           if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
             echo "GitLab indisponível, clonando do mirror oficial no GitHub..."
             git clone --depth=1 https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
-          
-          # 3. Verifica, aplica patches e preserva o módulo oficial do SUSFS
+
+          # 3. Verifica e aplica os patches do SUSFS no kernel e no KernelSU
           if [ -d "susfs_repo" ]; then
             cd susfs_repo
             TARGET_BRANCH=$(git branch -a | grep -E "5.15|android13" | head -n 1 | sed 's/remotes\/origin\///' | tr -d ' *')
@@ -94,25 +88,24 @@ jobs:
             cp -r susfs_repo/kernel_patches/fs/* fs/ || true
             cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
             
-            # 4. Aplica o patch no KernelSU Next (tolerante)
+            # Patch no KernelSU
             if [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
               cd drivers/kernelsu
               patch -p1 --fuzz=3 --forward < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
               cd ../..
+            elif [ -d "KernelSU/kernel" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
+              cd KernelSU/kernel
+              patch -p1 --fuzz=3 --forward < ../../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+              cd ../../..
             fi
             
-            # 5. Aplica o patch principal no kernel 5.15 com tolerância a divergências de caminho
+            # Patch principal do SUSFS no kernel 5.15
             for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
               if [ -f "$patch_file" ]; then
                 echo "Aplicando patch: $patch_file"
                 patch -p1 --fuzz=3 --forward < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
               fi
             done
-            
-            # 6. Salva o diretório do módulo oficial do SUSFS no workspace
-            if [ -d "susfs_repo/ksu_module_susfs" ]; then
-              cp -r susfs_repo/ksu_module_susfs "$GITHUB_WORKSPACE/susfs_module_src"
-            fi
             
             rm -rf susfs_repo
           else
@@ -181,18 +174,22 @@ jobs:
           echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> $FRAG
           echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> $FRAG
           
-          # 7. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
+          # 7. SUPORTE A SÍMBOLOS PARA KPM (KPATCH / KPATCH-NEXT)
+          echo "CONFIG_KALLSYMS=y" >> $FRAG
+          echo "CONFIG_KALLSYMS_ALL=y" >> $FRAG
+          
+          # 8. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           echo "CONFIG_BPF_SYSCALL=y" >> $FRAG
           echo "CONFIG_NET_CLS_BPF=y" >> $FRAG
           echo "CONFIG_BPF_JIT=y" >> $FRAG
           echo "CONFIG_FUSE_FS=y" >> $FRAG
           echo "CONFIG_FUSE_BPF=y" >> $FRAG
           
-          # 8. SEGURANÇA E PROTEÇÃO DE BASEBAND
+          # 9. SEGURANÇA E PROTEÇÃO DE BASEBAND
           echo "CONFIG_SECCOMP=y" >> $FRAG
           echo "CONFIG_CMDLINE_PROTECT=y" >> $FRAG
 
-          # 9. ATIVAÇÃO DO FULL LTO
+          # 10. ATIVAÇÃO DO FULL LTO
           echo "CONFIG_LTO_CLANG_FULL=y" >> $FRAG
           echo "CONFIG_THINLTO=n" >> $FRAG
           echo "# CONFIG_LTO_CLANG_THIN is not set" >> $FRAG
@@ -234,13 +231,14 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3, SUSFS Module & Download KernelSU Next APK
+      - name: Package AnyKernel3 & Download Official KernelSU APK
         run: |
           cd $GITHUB_WORKSPACE
+          KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
+
+          # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
-          
-          # 1. Copia o binário cru do kernel gerado para o AnyKernel3
-          cp gki_kernel/out/android13-5.15/dist/Image AnyKernel3/Image
+          cp "$KERNEL_IMG" AnyKernel3/Image
           
           # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
@@ -249,7 +247,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + KernelSU Next + SUSFS)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + SUSFS + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -282,38 +280,27 @@ jobs:
           write_boot;
           EOF
 
-          # 3. Compacta o pacote AnyKernel3 com o nome solicitado
+          # 3. Compacta o pacote AnyKernel3
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Compacta o módulo oficial do SUSFS (simonpunk/susfs4ksu)
-          if [ -d "susfs_module_src" ]; then
-            cd susfs_module_src
-            zip -r9 "../susfs4ksu-module.zip" *
-            cd ..
-            echo "Módulo oficial do SUSFS empacotado com sucesso!"
-          else
-            echo "Aviso: Pasta ksu_module_susfs não encontrada no repositório clonado."
-          fi
-
-          # 5. Descarrega automaticamente o APK oficial do KernelSU Next de forma segura (com fallback)
-          echo "A descarregar o APK oficial do KernelSU Next..."
-          KSU_NEXT_APK_URL=$(curl -s https://api.github.com/repos/rifsxd/KernelSU-Next/releases/latest | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          # 4. Baixa o APK oficial do KernelSU (tiann/KernelSU)
+          echo "Baixando o APK oficial do KernelSU..."
+          KSU_OFFICIAL_APK_URL=$(curl -s https://api.github.com/repos/tiann/KernelSU/releases/latest | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           
-          if [ ! -z "$KSU_NEXT_APK_URL" ] && [ "$KSU_NEXT_APK_URL" != "null" ]; then
-            curl -L -o KernelSU-Next-Manager.apk "$KSU_NEXT_APK_URL"
-            echo "APK do KernelSU Next descarregado com sucesso!"
+          if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
+            curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
+            echo "APK oficial do KernelSU baixado com sucesso!"
           else
-            echo "Aviso: A consulta à API falhou, mas a prosseguir sem bloquear a build..."
+            echo "Aviso: Não foi possível obter o APK oficial do KernelSU via API."
           fi
 
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Zeus-Kernel-5.15_KernelSU-Next_SUSFS_WireGuard
+          name: Zeus-Kernel-5.15_KernelSU_SUSFS_KPM_WireGuard
           path: |
             Zeus-Kernel-Anykernel.zip
-            susfs4ksu-module.zip
-            KernelSU-Next-Manager.apk
+            KernelSU-Official-Manager.apk
             gki_kernel/out/android13-5.15/dist/Image
