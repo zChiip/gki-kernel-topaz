@@ -40,13 +40,25 @@ jobs:
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
+      - name: Resolve Latest Stable KernelSU Tag
+        id: ksu
+        run: |
+          KSU_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
+          if [ -z "$KSU_TAG" ] || [ "$KSU_TAG" = "null" ]; then
+            echo "Erro crítico: Não foi possível detectar a tag estável mais recente do KernelSU."
+            exit 1
+          fi
+          echo "Tag estável detectada: ${KSU_TAG}"
+          echo "tag=${KSU_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-v3.3.1-susfs-kpm-v4-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-susfs-kpm-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-v3.3.1-susfs-kpm-
+            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-susfs-kpm-
+            ccache-gki-5.15-ksu-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
@@ -55,22 +67,23 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Official KernelSU (v3.3.1) and SUSFS
+      - name: Inject Official Stable KernelSU and SUSFS
+        env:
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd gki_kernel/common
           
           # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu susfs_repo
 
-          # 1. Injeta o KernelSU oficial na tag estável v3.3.1
-          KSU_TAG="v3.3.1"
+          # 1. Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
-          echo "KernelSU oficial (${KSU_TAG}) injetado com sucesso!"
+          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
           # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
           if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
@@ -235,10 +248,11 @@ jobs:
           ccache -s
 
       - name: Package AnyKernel3 & Download Official KernelSU APK
+        env:
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
-          KSU_TAG="v3.3.1"
 
           # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
@@ -289,7 +303,7 @@ jobs:
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Baixa o APK oficial do KernelSU correspondente à tag estável v3.3.1
+          # 4. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
           echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           
@@ -303,10 +317,11 @@ jobs:
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }})"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
 
           if [ -f "KernelSU-Official-Manager.apk" ]; then
@@ -320,5 +335,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (v3.3.1), SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
