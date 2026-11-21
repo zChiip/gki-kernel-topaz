@@ -311,10 +311,12 @@ jobs:
             FILES="$FILES KernelSU-Official-Manager.apk"
           fi
 
-          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" $FILES --clobber
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG_NAME" $FILES \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "${{ github.ref_name }}" \
               --title "$TITLE" \
               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial, SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
