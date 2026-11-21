@@ -6,6 +6,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Free Disk Space & Setup Swap (24GB)
         run: |
@@ -296,11 +298,23 @@ jobs:
             echo "Aviso: Não foi possível obter o APK oficial do KernelSU via API."
           fi
 
-      - name: Upload Kernel Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: Zeus-Kernel-5.15_KernelSU_SUSFS_KPM_WireGuard
-          path: |
-            Zeus-Kernel-Anykernel.zip
-            KernelSU-Official-Manager.apk
-            gki_kernel/out/android13-5.15/dist/Image
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd $GITHUB_WORKSPACE
+          TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }})"
+          FILES="Zeus-Kernel-Anykernel.zip"
+
+          if [ -f "KernelSU-Official-Manager.apk" ]; then
+            FILES="$FILES KernelSU-Official-Manager.apk"
+          fi
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" $FILES --clobber
+          else
+            gh release create "$TAG_NAME" $FILES \
+              --title "$TITLE" \
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial, SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
+          fi
