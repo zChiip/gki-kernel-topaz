@@ -9,6 +9,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
       - name: Free Disk Space & Setup Swap (24GB)
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -34,7 +37,7 @@ jobs:
       - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
 
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
@@ -134,81 +137,82 @@ jobs:
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
           
-          # Identificação da Versão
-          echo 'CONFIG_LOCALVERSION="-Zeus-Kernel"' > $FRAG
-          echo 'CONFIG_LOCALVERSION_AUTO=n' >> $FRAG
-          
+          cat << 'EOF' > $FRAG
+          CONFIG_LOCALVERSION="-Zeus-Kernel"
+          # CONFIG_LOCALVERSION_AUTO is not set
+
           # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
-          echo "CONFIG_MSM_KGSL=y" >> $FRAG
-          echo 'CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"' >> $FRAG
-          echo "CONFIG_MSM_KGSL_TRACE=n" >> $FRAG
-          echo "CONFIG_KGSL_RECLAIM_ON_FREE=y" >> $FRAG
-          
+          CONFIG_MSM_KGSL=y
+          CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
+          # CONFIG_MSM_KGSL_TRACE is not set
+          CONFIG_KGSL_RECLAIM_ON_FREE=y
+
           # 2. DESEMPENHO DE CPU E AGENDADORES
-          echo "CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y" >> $FRAG
-          echo "CONFIG_CPU_FREQ_GOV_PERFORMANCE=y" >> $FRAG
-          echo "CONFIG_NET_SCH_FQ_CODEL=y" >> $FRAG
-          echo "CONFIG_TCP_CONG_ADVANCED=y" >> $FRAG
-          echo "CONFIG_TCP_CONG_BBR=y" >> $FRAG
-          echo "CONFIG_DEFAULT_BBR=y" >> $FRAG
-          
+          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+          CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+          CONFIG_NET_SCH_FQ_CODEL=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+
           # 3. MULTITAREFA & ZRAM (OTIMIZADO ZSTD/LZ4)
-          echo "CONFIG_ZRAM=y" >> $FRAG
-          echo "CONFIG_ZSMALLOC=y" >> $FRAG
-          echo "CONFIG_ZRAM_WRITEBACK=y" >> $FRAG
-          echo "CONFIG_ZRAM_MEMORY_TRACKING=y" >> $FRAG
-          echo "CONFIG_ZRAM_MULTI_COMP_PER_CPU=y" >> $FRAG
-          echo "CONFIG_CRYPTO_LZ4=y" >> $FRAG
-          echo "CONFIG_CRYPTO_LZ4HC=y" >> $FRAG
-          echo "CONFIG_CRYPTO_ZSTD=y" >> $FRAG
-          echo "CONFIG_ZRAM_DEF_COMP_LZ4=y" >> $FRAG
-          
+          CONFIG_ZRAM=y
+          CONFIG_ZSMALLOC=y
+          CONFIG_ZRAM_WRITEBACK=y
+          CONFIG_ZRAM_MEMORY_TRACKING=y
+          CONFIG_ZRAM_MULTI_COMP_PER_CPU=y
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_CRYPTO_LZ4HC=y
+          CONFIG_CRYPTO_ZSTD=y
+          CONFIG_ZRAM_DEF_COMP_LZ4=y
+
           # 4. OTIMIZAÇÕES DE ARMAZENAMENTO / IO-URING & F2FS
-          echo "CONFIG_IO_URING=y" >> $FRAG
-          echo "CONFIG_F2FS_FS_COMPRESSION=y" >> $FRAG
-          echo "CONFIG_F2FS_UNFAIR_RW_SEM=y" >> $FRAG
-          echo "CONFIG_FS_SYNC=y" >> $FRAG
-          echo "CONFIG_SYNC_FILE=y" >> $FRAG
-          echo "CONFIG_PROFILING=y" >> $FRAG
-          
+          CONFIG_IO_URING=y
+          CONFIG_F2FS_FS_COMPRESSION=y
+          CONFIG_F2FS_UNFAIR_RW_SEM=y
+          CONFIG_FS_SYNC=y
+          CONFIG_SYNC_FILE=y
+          CONFIG_PROFILING=y
+
           # 5. OTIMIZAÇÕES DE REDE E WIREGUARD NATIVO
-          echo "CONFIG_WIREGUARD=y" >> $FRAG
-          echo "CONFIG_NET_CLS_ACT=y" >> $FRAG
-          echo "CONFIG_NET_SCH_INGRESS=y" >> $FRAG
-          
+          CONFIG_WIREGUARD=y
+          CONFIG_NET_CLS_ACT=y
+          CONFIG_NET_SCH_INGRESS=y
+
           # 6. OPÇÕES DO SUSFS OFICIAL (simonpunk/susfs4ksu)
-          echo "CONFIG_KSU_SUSFS=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_SUS_PATH=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_SUS_MOUNT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_SUS_KSTAT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_TRY_UMOUNT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_SPOOF_UNAME=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_ENABLE_LOG=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y" >> $FRAG
-          echo "CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y" >> $FRAG
-          
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          # CONFIG_KSU_SUSFS_ENABLE_LOG is not set
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+
           # 7. SUPORTE A SÍMBOLOS PARA KPM (KPATCH / KPATCH-NEXT)
-          echo "CONFIG_KALLSYMS=y" >> $FRAG
-          echo "CONFIG_KALLSYMS_ALL=y" >> $FRAG
-          
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
+
           # 8. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
-          echo "CONFIG_BPF_SYSCALL=y" >> $FRAG
-          echo "CONFIG_NET_CLS_BPF=y" >> $FRAG
-          echo "CONFIG_BPF_JIT=y" >> $FRAG
-          echo "CONFIG_FUSE_FS=y" >> $FRAG
-          echo "CONFIG_FUSE_BPF=y" >> $FRAG
-          
+          CONFIG_BPF_SYSCALL=y
+          CONFIG_NET_CLS_BPF=y
+          CONFIG_BPF_JIT=y
+          CONFIG_FUSE_FS=y
+          CONFIG_FUSE_BPF=y
+
           # 9. SEGURANÇA E PROTEÇÃO DE BASEBAND
-          echo "CONFIG_SECCOMP=y" >> $FRAG
-          echo "CONFIG_CMDLINE_PROTECT=y" >> $FRAG
+          CONFIG_SECCOMP=y
+          CONFIG_CMDLINE_PROTECT=y
 
           # 10. ATIVAÇÃO DO FULL LTO
-          echo "CONFIG_LTO_CLANG_FULL=y" >> $FRAG
-          echo "CONFIG_THINLTO=n" >> $FRAG
-          echo "# CONFIG_LTO_CLANG_THIN is not set" >> $FRAG
+          CONFIG_LTO_CLANG_FULL=y
+          # CONFIG_THINLTO is not set
+          # CONFIG_LTO_CLANG_THIN is not set
+          EOF
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
@@ -247,7 +251,7 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3 & Download Official KernelSU APK
+      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
@@ -303,7 +307,38 @@ jobs:
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
+          # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
+          if [ -f "boot.zip" ]; then
+            echo "Extraindo boot.zip e preparando magiskboot..."
+            mkdir -p stock_extracted
+            unzip -o boot.zip -d stock_extracted
+            STOCK_BOOT="$(find stock_extracted -name 'boot.img' | head -n 1)"
+
+            if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
+              MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+              curl -fL -o magisk.apk "$MAGISK_URL"
+              unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+              chmod +x magiskboot
+
+              mkdir -p boot_repack && cd boot_repack
+              cp "$STOCK_BOOT" ./boot.img
+              ../magiskboot unpack boot.img
+
+              # Substitui o kernel stock pelo Image recém-compilado
+              cp "../$KERNEL_IMG" ./kernel
+              ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
+              cd ..
+
+              rm -rf boot_repack stock_extracted magisk.apk magiskboot
+              echo "Zeus-Kernel-boot.img gerado com sucesso!"
+            else
+              echo "Aviso: boot.img não encontrado dentro de boot.zip."
+            fi
+          else
+            echo "Aviso: boot.zip não encontrado na raiz do repositório."
+          fi
+
+          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
           echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           
@@ -323,6 +358,10 @@ jobs:
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
+
+          if [ -f "Zeus-Kernel-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-boot.img"
+          fi
 
           if [ -f "KernelSU-Official-Manager.apk" ]; then
             FILES="$FILES KernelSU-Official-Manager.apk"
