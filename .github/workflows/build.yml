@@ -312,7 +312,7 @@ jobs:
             echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
-            STOCK_BOOT="$(find stock_extracted -name 'boot.img' | head -n 1)"
+            STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
 
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
               MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
@@ -320,19 +320,20 @@ jobs:
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
 
+              ROOT_DIR="$(pwd)"
               mkdir -p boot_repack && cd boot_repack
-              cp "$STOCK_BOOT" ./boot.img
+              cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
 
               # Substitui o kernel stock pelo Image recém-compilado
-              cp "../$KERNEL_IMG" ./kernel
+              cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
-              cd ..
+              cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
               echo "Zeus-Kernel-boot.img gerado com sucesso!"
             else
-              echo "Aviso: boot.img não encontrado dentro de boot.zip."
+              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
           else
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
