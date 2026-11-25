@@ -127,27 +127,7 @@ jobs:
                 cd "$KSU_DIR"
                 patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
                 find . -name "*.rej" -delete
-
-                python3 - << 'PYEOF'
-import glob, re
-
-for path in glob.glob("**/*.c", recursive=True):
-    with open(path, "r", encoding="utf-8", errors="ignore") as f:
-        src = f.read()
-    if "int __init kernelsu_init" in src or "int kernelsu_init" in src:
-        if "susfs_init();" not in src:
-            pattern = re.compile(r"(int\s+(?:__init\s+)?kernelsu_init\s*\([^)]*\)\s*\{)", re.MULTILINE)
-            block = (
-                "\n#ifdef CONFIG_KSU_SUSFS\n"
-                "\tsusfs_init();\n"
-                "#endif\n"
-            )
-            new_src, count = pattern.subn(r"\1" + block, src, count=1)
-            if count > 0:
-                with open(path, "w", encoding="utf-8") as f:
-                    f.write(new_src)
-                print(f"Inserido susfs_init() em {path}")
-PYEOF
+                python3 -c 'import glob, re; block = "\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif\n"; pat = re.compile(r"(int\s+(?:__init\s+)?kernelsu_init\s*\([^)]*\)\s*\{)", re.M); [open(p, "w", encoding="utf-8").write(pat.sub(r"\1" + block, open(p, "r", encoding="utf-8", errors="ignore").read(), count=1)) for p in glob.glob("**/*.c", recursive=True) if ("kernelsu_init" in open(p, "r", encoding="utf-8", errors="ignore").read() and "susfs_init();" not in open(p, "r", encoding="utf-8", errors="ignore").read())]'
               )
             fi
             
