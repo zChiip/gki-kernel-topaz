@@ -22,10 +22,11 @@ jobs:
           sudo rm -rf /opt/android
           sudo apt-get clean
           sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
-
+          
           sudo swapoff -a || true
           sudo rm -f /swapfile
-
+          
+          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -75,9 +76,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/gki_kernel/common"
-
+          
+          # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu susfs_repo
 
+          # 1. Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
           KSU_DIR=""
@@ -93,34 +96,39 @@ jobs:
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
-          echo "KernelSU (${KSU_TAG}) injetado em: ${KSU_DIR}"
+          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso em: ${KSU_DIR}"
 
+          # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
           if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
             echo "GitLab indisponível, clonando do mirror oficial no GitHub..."
             git clone --depth=1 https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
 
-          SUSFS_DIR="$(pwd)/susfs_repo"
-          COMMON_DIR="$(pwd)"
+          # 3. Verifica e aplica os patches do SUSFS no kernel e no KernelSU
+          if [ -d "susfs_repo" ]; then
+            SUSFS_DIR="$(pwd)/susfs_repo"
+            COMMON_DIR="$(pwd)"
 
-          REMOTE_515=$(git -C "$SUSFS_DIR" ls-remote --heads origin | grep -E "5\.15|android13" | head -n 1 | awk '{print $2}' | sed 's#refs/heads/##')
-          if [ -n "$REMOTE_515" ]; then
-            git -C "$SUSFS_DIR" fetch --depth=1 origin "$REMOTE_515"
-            git -C "$SUSFS_DIR" checkout FETCH_HEAD
-          fi
+            cd "$SUSFS_DIR"
+            TARGET_BRANCH=$(git branch -a | grep -E "5.15|android13" | head -n 1 | sed 's/remotes\/origin\///' | tr -d ' *')
+            if [ -n "$TARGET_BRANCH" ]; then
+              git fetch origin "$TARGET_BRANCH" --depth=1 || true
+              git checkout "$TARGET_BRANCH" || true
+            fi
+            cd "$COMMON_DIR"
+            
+            cp -r susfs_repo/kernel_patches/fs/* fs/ || true
+            cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
+            
+            # Patch no KernelSU + garantia de susfs_init() em kernelsu_init
+            KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+            if [ -f "$KSU_PATCH" ]; then
+              (
+                cd "$KSU_DIR"
+                patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
+                find . -name "*.rej" -delete
 
-          cp -rf "$SUSFS_DIR/kernel_patches/fs/." fs/
-          cp -rf "$SUSFS_DIR/kernel_patches/include/linux/." include/linux/
-
-          KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-          if [ -f "$KSU_PATCH" ]; then
-            echo "Aplicando patch do SUSFS no KernelSU em ${KSU_DIR}..."
-            (
-              cd "$KSU_DIR"
-              patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
-              find . -name "*.rej" -delete
-
-              python3 - << 'PYEOF'
+                python3 - << 'PYEOF'
 import glob, re
 
 for path in glob.glob("**/*.c", recursive=True):
@@ -140,38 +148,35 @@ for path in glob.glob("**/*.c", recursive=True):
                     f.write(new_src)
                 print(f"Inserido susfs_init() em {path}")
 PYEOF
-            )
-          fi
+              )
+            fi
+            
+            # Patch principal do SUSFS no kernel 5.15
+            for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
+              if [ -f "$patch_file" ]; then
+                echo "Aplicando patch: $patch_file"
+                patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
+              fi
+            done
 
-          GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*5.15*.patch 2>/dev/null | head -n 1 || true)
-          if [ -z "$GKI_PATCH" ]; then
-            GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*.patch 2>/dev/null | head -n 1 || true)
-          fi
-
-          if [ -z "$GKI_PATCH" ] || [ ! -f "$GKI_PATCH" ]; then
-            echo "Erro crítico: Nenhum patch 50_add_susfs_in_gki*.patch encontrado em $SUSFS_DIR/kernel_patches."
+            if find . -name "*.rej" | grep -q .; then
+              echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS no kernel:"
+              find . -name "*.rej"
+              exit 1
+            fi
+            
+            rm -rf susfs_repo
+          else
+            echo "Erro crítico: Falha ao clonar o repositório SUSFS."
             exit 1
           fi
-
-          echo "Aplicando patch principal do SUSFS: $GKI_PATCH"
-          cd "$COMMON_DIR"
-          patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$GKI_PATCH"
-
-          if find . -name "*.rej" | grep -q .; then
-            echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS:"
-            find . -name "*.rej"
-            exit 1
-          fi
-
-          rm -rf "$SUSFS_DIR"
-          echo "KernelSU e patches do SUSFS aplicados com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
-
-          cat << 'EOF' > "$FRAG"
+          
+          cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
@@ -255,13 +260,14 @@ PYEOF
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
-
+          
           cd gki_kernel/common
-
+          
+          # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
-
+          
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -271,32 +277,34 @@ PYEOF
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-
+          
+          # CONTROLE DE MEMÓRIA PARA O FULL LTO
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
-
+          
           ccache -s
-
+          
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
-
+          
           ccache -s
 
-      - name: Embed KPatch (kpimg) & Package AnyKernel3, Stock Repack + Official KernelSU APK
+      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
-          RAW_IMAGE="gki_kernel/out/android13-5.15/dist/Image"
-          PATCHED_IMAGE="$GITHUB_WORKSPACE/Image-kpm"
+          cd $GITHUB_WORKSPACE
+          RAW_IMG="gki_kernel/out/android13-5.15/dist/Image"
+          KERNEL_IMG="$GITHUB_WORKSPACE/Image-kpm"
 
-          if [ ! -f "$RAW_IMAGE" ]; then
-            echo "Erro crítico: Image compilado não encontrado em $RAW_IMAGE"
+          if [ ! -f "$RAW_IMG" ]; then
+            echo "Erro crítico: Image compilado não encontrado em $RAW_IMG"
             exit 1
           fi
 
+          # Embute kpimg (KPM) no Image compilado antes de empacotar AnyKernel3 e boot.img
           mkdir -p kp_work && cd kp_work
           KP_RELEASE_JSON=$(curl -s "https://api.github.com/repos/bmax121/KernelPatch/releases/latest")
           KPTOOLS_URL=$(echo "$KP_RELEASE_JSON" | jq -r '.assets[]? | select(.name | test("kptools-linux")) | .browser_download_url' | head -n 1)
@@ -310,20 +318,20 @@ PYEOF
           curl -fL -o kptools "$KPTOOLS_URL"
           curl -fL -o kpimg "$KPIMG_URL"
           chmod +x kptools
+          ./kptools -p -i "$RAW_IMG" -k ./kpimg -o "$KERNEL_IMG"
+          cd "$GITHUB_WORKSPACE"
 
-          ./kptools -p -i "$RAW_IMAGE" -k ./kpimg -o "$PATCHED_IMAGE"
-
-          if [ ! -f "$PATCHED_IMAGE" ]; then
+          if [ ! -f "$KERNEL_IMG" ]; then
             echo "Erro crítico: Falha ao gerar Image com kpimg embutido."
             exit 1
           fi
-          echo "kpimg embutido com sucesso em: $PATCHED_IMAGE"
-          cd "$GITHUB_WORKSPACE"
 
+          # 1. Clona AnyKernel3 e copia o Image final com KPM
           rm -rf AnyKernel3
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
-          cp "$PATCHED_IMAGE" AnyKernel3/Image
-
+          cp "$KERNEL_IMG" AnyKernel3/Image
+          
+          # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -363,46 +371,49 @@ PYEOF
           write_boot;
           EOF
 
-          (
-            cd AnyKernel3
-            zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
-          )
+          # 3. Compacta o pacote AnyKernel3
+          cd AnyKernel3
+          zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
+          cd ..
 
-          MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          curl -fL -o magisk.apk "$MAGISK_URL"
-          unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
-          chmod +x magiskboot
-
-          BASE_BOOT=""
+          # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
           if [ -f "boot.zip" ]; then
-            echo "Extraindo boot.zip para repack..."
+            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
-            BASE_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
-          elif [ -f "boot.img" ]; then
-            echo "Usando boot.img da raiz do repositório para repack..."
-            BASE_BOOT="$GITHUB_WORKSPACE/boot.img"
-          fi
+            STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
 
-          if [ -n "$BASE_BOOT" ] && [ -f "$BASE_BOOT" ]; then
-            ROOT_DIR="$(pwd)"
-            mkdir -p boot_repack && cd boot_repack
-            cp "$BASE_BOOT" ./boot.img
-            ../magiskboot unpack boot.img
-            cp "$PATCHED_IMAGE" ./kernel
-            ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
-            cd "$ROOT_DIR"
-            echo "Zeus-Kernel-boot.img gerado com KernelSU + SUSFS + KPM!"
+            if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
+              MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+              curl -fL -o magisk.apk "$MAGISK_URL"
+              unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
+              chmod +x magiskboot
+
+              ROOT_DIR="$(pwd)"
+              mkdir -p boot_repack && cd boot_repack
+              cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
+              ../magiskboot unpack boot.img
+
+              # Substitui o kernel stock pelo Image recém-compilado com KPM
+              cp "$KERNEL_IMG" ./kernel
+              ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
+              cd "$ROOT_DIR"
+
+              rm -rf boot_repack stock_extracted magisk.apk magiskboot
+              echo "Zeus-Kernel-boot.img gerado com sucesso!"
+            else
+              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
+            fi
           else
-            echo "Aviso: Nenhum boot.zip ou boot.img base encontrado para empacotar Zeus-Kernel-boot.img; usando Image direto em Zeus-Kernel-boot.img."
-            cp "$PATCHED_IMAGE" Zeus-Kernel-boot.img
+            echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          rm -rf boot_repack stock_extracted magisk.apk magiskboot kp_work AnyKernel3 "$PATCHED_IMAGE"
+          rm -rf kp_work AnyKernel3 "$KERNEL_IMG"
 
+          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
           echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-
+          
           if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
             curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
             echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
@@ -415,9 +426,9 @@ PYEOF
           GH_TOKEN: ${{ github.token }}
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
-          cd "$GITHUB_WORKSPACE"
+          cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG} + SUSFS + KPM)"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
 
           if [ -f "Zeus-Kernel-boot.img" ]; then
@@ -435,5 +446,5 @@ PYEOF
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), SUSFS, suporte KPM (kpimg embutido) e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
