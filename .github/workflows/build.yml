@@ -22,11 +22,10 @@ jobs:
           sudo rm -rf /opt/android
           sudo apt-get clean
           sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
-          
+
           sudo swapoff -a || true
           sudo rm -f /swapfile
-          
-          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
+
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -79,7 +78,6 @@ jobs:
 
           rm -rf KernelSU drivers/kernelsu susfs_repo
 
-          # 1. Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
           KSU_DIR=""
@@ -97,7 +95,6 @@ jobs:
           fi
           echo "KernelSU (${KSU_TAG}) injetado em: ${KSU_DIR}"
 
-          # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
           if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
             echo "GitLab indisponível, clonando do mirror oficial no GitHub..."
             git clone --depth=1 https://github.com/simonpunk/susfs4ksu.git susfs_repo
@@ -115,7 +112,6 @@ jobs:
           cp -rf "$SUSFS_DIR/kernel_patches/fs/." fs/
           cp -rf "$SUSFS_DIR/kernel_patches/include/linux/." include/linux/
 
-          # 4. Aplica patch do SUSFS no KernelSU e garante susfs_init() mesmo se houver mudança de linha
           KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
           if [ -f "$KSU_PATCH" ]; then
             echo "Aplicando patch do SUSFS no KernelSU em ${KSU_DIR}..."
@@ -147,7 +143,6 @@ PYEOF
             )
           fi
 
-          # 5. Seleciona e aplica o patch principal do SUSFS para Linux 5.15 em gki_kernel/common
           GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*5.15*.patch 2>/dev/null | head -n 1 || true)
           if [ -z "$GKI_PATCH" ]; then
             GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*.patch 2>/dev/null | head -n 1 || true)
@@ -175,8 +170,8 @@ PYEOF
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
-          
-          cat << 'EOF' > $FRAG
+
+          cat << 'EOF' > "$FRAG"
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
@@ -260,13 +255,13 @@ PYEOF
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
-          
+
           cd gki_kernel/common
-          
+
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          
+
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -276,16 +271,16 @@ PYEOF
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-          
+
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
-          
+
           ccache -s
-          
+
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
-          
+
           ccache -s
 
       - name: Embed KPatch (kpimg) & Package AnyKernel3, Stock Repack + Official KernelSU APK
@@ -407,7 +402,7 @@ PYEOF
 
           echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          
+
           if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
             curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
             echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
@@ -420,7 +415,7 @@ PYEOF
           GH_TOKEN: ${{ github.token }}
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
-          cd $GITHUB_WORKSPACE
+          cd "$GITHUB_WORKSPACE"
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG} + SUSFS + KPM)"
           FILES="Zeus-Kernel-Anykernel.zip"
