@@ -74,6 +74,7 @@ jobs:
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
           GIT_TERMINAL_PROMPT: "0"
+          GIT_ASKPASS: "true"
         run: |
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/gki_kernel/common"
@@ -99,73 +100,91 @@ jobs:
           fi
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso em: ${KSU_DIR}"
 
-          # 2. Clona o repositório do SUSFS sem pedido interativo de credenciais
+          # 2. Resolve e clona a versão estável mais recente do SUSFS (simonpunk/susfs4ksu)
+          SUSFS_GIT_URL="https://gitlab.com/simonpunk/susfs4ksu.git"
           rm -rf susfs_repo
+
+          SUSFS_STABLE_TAG=$(curl -s "https://gitlab.com/api/v4/projects/simonpunk%2Fsusfs4ksu/repository/tags?per_page=100" \
+            | jq -r '[.[].name | select(test("rc|alpha|beta|dev|ci|test"; "i") | not)][0] // empty')
+
           CLONED=0
-          for repo_url in "https://gitlab.com/simonpunk/susfs4ksu.git" "https://github.com/simonpunk/susfs4ksu.git"; do
-            for attempt in 1 2; do
-              echo "Tentando clonar SUSFS de ${repo_url} (tentativa ${attempt})..."
-              if GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 "$repo_url" susfs_repo 2>&1; then
+          if [ -n "$SUSFS_STABLE_TAG" ]; then
+            echo "Tag estável mais recente do SUSFS detectada: ${SUSFS_STABLE_TAG}"
+            for attempt in 1 2 3; do
+              echo "Clonando SUSFS ${SUSFS_STABLE_TAG} de ${SUSFS_GIT_URL} (tentativa ${attempt})..."
+              if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 --branch "${SUSFS_STABLE_TAG}" "$SUSFS_GIT_URL" susfs_repo 2>&1; then
                 CLONED=1
-                break 2
+                break
               fi
-              echo "Falha na tentativa ${attempt} de ${repo_url}."
               rm -rf susfs_repo
               sleep 2
             done
-          done
+          fi
+
+          if [ "$CLONED" -ne 1 ]; then
+            echo "Fallback para clonagem direta da branch estável mais recente de ${SUSFS_GIT_URL}..."
+            for attempt in 1 2 3; do
+              if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 "$SUSFS_GIT_URL" susfs_repo 2>&1; then
+                cd susfs_repo
+                LATEST_TAG=$(git tag -l | grep -ivE "rc|alpha|beta|dev|ci|test" | sort -V | tail -n 1 || true)
+                if [ -n "$LATEST_TAG" ]; then
+                  git fetch origin tag "$LATEST_TAG" --depth=1 || true
+                  git checkout "$LATEST_TAG" || true
+                  echo "Tag estável selecionada via git: ${LATEST_TAG}"
+                fi
+                cd "$GITHUB_WORKSPACE/gki_kernel/common"
+                CLONED=1
+                break
+              fi
+              rm -rf susfs_repo
+              sleep 2
+            done
+          fi
 
           if [ "$CLONED" -ne 1 ] || [ ! -d "susfs_repo" ]; then
-            echo "Erro crítico: Não foi possível clonar susfs4ksu publicamente do GitLab nem do GitHub (verifique se o repositório exige login ou se mudou de endereço)."
+            echo "Erro crítico: Falha ao clonar a versão estável mais recente de ${SUSFS_GIT_URL} sem credenciais."
             exit 1
           fi
 
-          # 3. Verifica e aplica os patches do SUSFS no kernel e no KernelSU
-          if [ -d "susfs_repo" ]; then
-            SUSFS_DIR="$(pwd)/susfs_repo"
-            COMMON_DIR="$(pwd)"
+          # 3. Aplica os patches do SUSFS no kernel e no KernelSU
+          SUSFS_DIR="$(pwd)/susfs_repo"
+          COMMON_DIR="$(pwd)"
 
-            cd "$SUSFS_DIR"
-            TARGET_BRANCH=$(git branch -a | grep -E "5.15|android13" | head -n 1 | sed 's/remotes\/origin\///' | tr -d ' *')
-            if [ -n "$TARGET_BRANCH" ]; then
-              git fetch origin "$TARGET_BRANCH" --depth=1 || true
-              git checkout "$TARGET_BRANCH" || true
+          if [ -d "$SUSFS_DIR/kernel_patches/fs" ]; then
+            cp -r "$SUSFS_DIR/kernel_patches/fs/"* fs/ || true
+          fi
+          if [ -d "$SUSFS_DIR/kernel_patches/include/linux" ]; then
+            cp -r "$SUSFS_DIR/kernel_patches/include/linux/"* include/linux/ || true
+          fi
+          
+          # Patch no KernelSU + garantia de susfs_init() em kernelsu_init
+          KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          if [ -f "$KSU_PATCH" ]; then
+            (
+              cd "$KSU_DIR"
+              patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
+              find . -name "*.rej" -delete
+              python3 -c 'import glob, re; block = "\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif\n"; pat = re.compile(r"(int\s+(?:__init\s+)?kernelsu_init\s*\([^)]*\)\s*\{)", re.M); [open(p, "w", encoding="utf-8").write(pat.sub(r"\1" + block, open(p, "r", encoding="utf-8", errors="ignore").read(), count=1)) for p in glob.glob("**/*.c", recursive=True) if ("kernelsu_init" in open(p, "r", encoding="utf-8", errors="ignore").read() and "susfs_init();" not in open(p, "r", encoding="utf-8", errors="ignore").read())]'
+            )
+          fi
+          
+          # Patch principal do SUSFS no kernel 5.15
+          cd "$COMMON_DIR"
+          for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
+            if [ -f "$patch_file" ]; then
+              echo "Aplicando patch: $patch_file"
+              patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
             fi
-            cd "$COMMON_DIR"
-            
-            cp -r susfs_repo/kernel_patches/fs/* fs/ || true
-            cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
-            
-            # Patch no KernelSU + garantia de susfs_init() em kernelsu_init
-            KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-            if [ -f "$KSU_PATCH" ]; then
-              (
-                cd "$KSU_DIR"
-                patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
-                find . -name "*.rej" -delete
-                python3 -c 'import glob, re; block = "\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif\n"; pat = re.compile(r"(int\s+(?:__init\s+)?kernelsu_init\s*\([^)]*\)\s*\{)", re.M); [open(p, "w", encoding="utf-8").write(pat.sub(r"\1" + block, open(p, "r", encoding="utf-8", errors="ignore").read(), count=1)) for p in glob.glob("**/*.c", recursive=True) if ("kernelsu_init" in open(p, "r", encoding="utf-8", errors="ignore").read() and "susfs_init();" not in open(p, "r", encoding="utf-8", errors="ignore").read())]'
-              )
-            fi
-            
-            # Patch principal do SUSFS no kernel 5.15
-            for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
-              if [ -f "$patch_file" ]; then
-                echo "Aplicando patch: $patch_file"
-                patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
-              fi
-            done
+          done
 
-            if find . -name "*.rej" | grep -q .; then
-              echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS no kernel:"
-              find . -name "*.rej"
-              exit 1
-            fi
-            
-            rm -rf susfs_repo
-          else
-            echo "Erro crítico: Falha ao clonar o repositório SUSFS."
+          if find . -name "*.rej" | grep -q .; then
+            echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS no kernel:"
+            find . -name "*.rej"
             exit 1
           fi
+          
+          rm -rf "$SUSFS_DIR"
+          echo "SUSFS estável mais recente aplicado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
