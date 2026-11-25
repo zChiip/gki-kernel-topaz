@@ -74,19 +74,28 @@ jobs:
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
-          cd gki_kernel/common
-          
-          # Remove vestígios antigos caso existam
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/gki_kernel/common"
+
           rm -rf KernelSU drivers/kernelsu susfs_repo
 
           # 1. Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
-          if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
+          KSU_DIR=""
+          if [ -d "drivers/kernelsu/kernel" ]; then
+            KSU_DIR="drivers/kernelsu"
+          elif [ -d "KernelSU/kernel" ]; then
+            KSU_DIR="KernelSU"
+          elif [ -d "drivers/kernelsu" ]; then
+            KSU_DIR="drivers/kernelsu"
+          elif [ -d "KernelSU" ]; then
+            KSU_DIR="KernelSU"
+          else
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
-          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
+          echo "KernelSU (${KSU_TAG}) injetado em: ${KSU_DIR}"
 
           # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
           if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git susfs_repo; then
@@ -94,43 +103,54 @@ jobs:
             git clone --depth=1 https://github.com/simonpunk/susfs4ksu.git susfs_repo
           fi
 
-          # 3. Verifica e aplica os patches do SUSFS no kernel e no KernelSU
-          if [ -d "susfs_repo" ]; then
-            cd susfs_repo
-            TARGET_BRANCH=$(git branch -a | grep -E "5.15|android13" | head -n 1 | sed 's/remotes\/origin\///' | tr -d ' *')
-            if [ -n "$TARGET_BRANCH" ]; then
-              git fetch origin "$TARGET_BRANCH" --depth=1 || true
-              git checkout "$TARGET_BRANCH" || true
-            fi
-            cd ..
-            
-            cp -r susfs_repo/kernel_patches/fs/* fs/ || true
-            cp -r susfs_repo/kernel_patches/include/linux/* include/linux/ || true
-            
-            # Patch no KernelSU
-            if [ -d "drivers/kernelsu" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-              cd drivers/kernelsu
-              patch -p1 --fuzz=3 --forward < ../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-              cd ../..
-            elif [ -d "KernelSU/kernel" ] && [ -f "susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
-              cd KernelSU/kernel
-              patch -p1 --fuzz=3 --forward < ../../../susfs_repo/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-              cd ../../..
-            fi
-            
-            # Patch principal do SUSFS no kernel 5.15
-            for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
-              if [ -f "$patch_file" ]; then
-                echo "Aplicando patch: $patch_file"
-                patch -p1 --fuzz=3 --forward < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
-              fi
-            done
-            
-            rm -rf susfs_repo
-          else
-            echo "Erro crítico: Falha ao clonar o repositório SUSFS."
+          SUSFS_DIR="$(pwd)/susfs_repo"
+          COMMON_DIR="$(pwd)"
+
+          # Tenta checkout da branch 5.15 / android13 se existir no remoto
+          REMOTE_515=$(git -C "$SUSFS_DIR" ls-remote --heads origin | grep -E "5\.15|android13" | head -n 1 | awk '{print $2}' | sed 's#refs/heads/##')
+          if [ -n "$REMOTE_515" ]; then
+            git -C "$SUSFS_DIR" fetch --depth=1 origin "$REMOTE_515"
+            git -C "$SUSFS_DIR" checkout FETCH_HEAD
+          fi
+
+          # 3. Copia os arquivos do SUSFS para fs/ e include/linux/
+          cp -rf "$SUSFS_DIR/kernel_patches/fs/." fs/
+          cp -rf "$SUSFS_DIR/kernel_patches/include/linux/." include/linux/
+
+          # 4. Aplica patch do SUSFS no KernelSU (se existir)
+          KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          if [ -f "$KSU_PATCH" ]; then
+            echo "Aplicando patch do SUSFS no KernelSU em ${KSU_DIR}..."
+            (
+              cd "$KSU_DIR"
+              patch -p1 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH"
+            )
+          fi
+
+          # 5. Seleciona e aplica o patch principal do SUSFS para Linux 5.15 em gki_kernel/common
+          GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*5.15*.patch 2>/dev/null | head -n 1 || true)
+          if [ -z "$GKI_PATCH" ]; then
+            GKI_PATCH=$(ls "$SUSFS_DIR"/kernel_patches/50_add_susfs_in_gki*.patch 2>/dev/null | head -n 1 || true)
+          fi
+
+          if [ -z "$GKI_PATCH" ] || [ ! -f "$GKI_PATCH" ]; then
+            echo "Erro crítico: Nenhum patch 50_add_susfs_in_gki*.patch encontrado em $SUSFS_DIR/kernel_patches."
             exit 1
           fi
+
+          echo "Aplicando patch principal do SUSFS: $GKI_PATCH"
+          cd "$COMMON_DIR"
+          patch -p1 --forward --batch --no-backup-if-mismatch < "$GKI_PATCH"
+
+          # Garante que não sobraram arquivos rejeitados (.rej)
+          if find . -name "*.rej" | grep -q .; then
+            echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS:"
+            find . -name "*.rej"
+            exit 1
+          fi
+
+          rm -rf "$SUSFS_DIR"
+          echo "KernelSU e patches do SUSFS aplicados com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
