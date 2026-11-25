@@ -98,23 +98,24 @@ jobs:
           fi
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso em: ${KSU_DIR}"
 
-          # 2. Clona o repositório do SUSFS (GitLab oficial com fallback direto para GitHub)
+          # 2. Clona o repositório do SUSFS (tenta espelho GitHub e GitLab oficial com fallback)
           rm -rf susfs_repo
           CLONED=0
-          for repo_url in "https://gitlab.com/simonpunk/susfs4ksu.git" "https://github.com/simonpunk/susfs4ksu.git"; do
+          for repo_url in "https://github.com/simonpunk/susfs4ksu.git" "https://gitlab.com/simonpunk/susfs4ksu.git"; do
             for attempt in 1 2; do
               echo "Tentando clonar SUSFS de ${repo_url} (tentativa ${attempt})..."
-              if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 "$repo_url" susfs_repo; then
+              if git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 "$repo_url" susfs_repo 2>&1; then
                 CLONED=1
                 break 2
               fi
+              echo "Falha na tentativa ${attempt} de ${repo_url}."
               rm -rf susfs_repo
               sleep 2
             done
           done
 
           if [ "$CLONED" -ne 1 ] || [ ! -d "susfs_repo" ]; then
-            echo "Erro crítico: Não foi possível clonar susfs4ksu do GitLab nem do GitHub."
+            echo "Erro crítico: Não foi possível clonar susfs4ksu do GitHub nem do GitLab."
             exit 1
           fi
 
