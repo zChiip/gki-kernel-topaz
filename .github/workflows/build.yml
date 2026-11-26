@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + KPM + WireGuard
+name: Build Optimized GKI 5.15 KernelSU + WireGuard
 
 on:
   workflow_dispatch:
@@ -37,7 +37,7 @@ jobs:
       - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip file
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
 
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
@@ -48,19 +48,19 @@ jobs:
         run: |
           KSU_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
           if [ -z "$KSU_TAG" ] || [ "$KSU_TAG" = "null" ]; then
-            echo "Erro crítico: Não foi possível detetar a tag estável mais recente do KernelSU."
+            echo "Erro crítico: Não foi possível detectar a tag estável mais recente do KernelSU."
             exit 1
           fi
-          echo "Tag estável detetada: ${KSU_TAG}"
+          echo "Tag estável detectada: ${KSU_TAG}"
           echo "tag=${KSU_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-kpm-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-kpm-
+            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-
             ccache-gki-5.15-ksu-
             ccache-gki-5.15-
 
@@ -73,11 +73,8 @@ jobs:
       - name: Inject Official Stable KernelSU
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_ASKPASS: "true"
         run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/gki_kernel/common"
+          cd gki_kernel/common
           
           # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu
@@ -85,20 +82,11 @@ jobs:
           # Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
-          KSU_DIR=""
-          if [ -d "drivers/kernelsu/kernel" ]; then
-            KSU_DIR="drivers/kernelsu"
-          elif [ -d "KernelSU/kernel" ]; then
-            KSU_DIR="KernelSU"
-          elif [ -d "drivers/kernelsu" ]; then
-            KSU_DIR="drivers/kernelsu"
-          elif [ -d "KernelSU" ]; then
-            KSU_DIR="KernelSU"
-          else
+          if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
-          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso em: ${KSU_DIR}"
+          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
@@ -147,22 +135,18 @@ jobs:
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
 
-          # 6. SUPORTE A SÍMBOLOS PARA KPM (KPATCH / KPATCH-NEXT)
-          CONFIG_KALLSYMS=y
-          CONFIG_KALLSYMS_ALL=y
-
-          # 7. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
+          # 6. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
-          # 8. SEGURANÇA E PROTEÇÃO DE BASEBAND
+          # 7. SEGURANÇA E PROTEÇÃO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 9. ATIVAÇÃO DO FULL LTO
+          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -209,47 +193,10 @@ jobs:
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE"
+          cd $GITHUB_WORKSPACE
+          KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          RAW_IMG="$GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist/Image"
-          if [ ! -f "$RAW_IMG" ]; then
-            RAW_IMG="$(find "$GITHUB_WORKSPACE/gki_kernel/out" -name "Image" -type f 2>/dev/null | head -n 1 || true)"
-          fi
-
-          if [ -z "$RAW_IMG" ] || [ ! -f "$RAW_IMG" ]; then
-            echo "Erro crítico: Image compilado não encontrado em gki_kernel/out"
-            find "$GITHUB_WORKSPACE/gki_kernel/out" -maxdepth 4 2>/dev/null || true
-            exit 1
-          fi
-          echo "Image encontrado em: $RAW_IMG"
-
-          KERNEL_IMG="$GITHUB_WORKSPACE/Image-kpm"
-
-          # Embute kpimg (KPM) no Image compilado antes de empacotar AnyKernel3 e boot.img
-          mkdir -p "$GITHUB_WORKSPACE/kp_work" && cd "$GITHUB_WORKSPACE/kp_work"
-          KP_RELEASE_JSON=$(curl -s "https://api.github.com/repos/bmax121/KernelPatch/releases/latest")
-          KPTOOLS_URL=$(echo "$KP_RELEASE_JSON" | jq -r '.assets[]? | select(.name | test("kptools-linux")) | .browser_download_url' | head -n 1)
-          KPIMG_URL=$(echo "$KP_RELEASE_JSON" | jq -r '.assets[]? | select(.name | test("^kpimg-linux")) | .browser_download_url' | head -n 1)
-
-          if [ -z "$KPTOOLS_URL" ] || [ "$KPTOOLS_URL" = "null" ] || [ -z "$KPIMG_URL" ] || [ "$KPIMG_URL" = "null" ]; then
-            echo "Erro crítico: Não foi possível localizar kptools ou kpimg na release oficial do KernelPatch."
-            exit 1
-          fi
-
-          curl -fL -o kptools "$KPTOOLS_URL"
-          curl -fL -o kpimg "$KPIMG_URL"
-          chmod +x kptools
-          ./kptools -p -i "$RAW_IMG" -k ./kpimg -o "$KERNEL_IMG"
-          cd "$GITHUB_WORKSPACE"
-
-          if [ ! -f "$KERNEL_IMG" ]; then
-            echo "Erro crítico: Falha ao gerar Image com kpimg embutido."
-            exit 1
-          fi
-
-          # 1. Clona AnyKernel3 e copia o Image final com KPM
-          rm -rf AnyKernel3
+          # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
           
@@ -260,7 +207,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + KPM)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -296,11 +243,11 @@ jobs:
           # 3. Compacta o pacote AnyKernel3
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
-          cd "$GITHUB_WORKSPACE"
+          cd ..
 
           # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
           if [ -f "boot.zip" ]; then
-            echo "A extrair boot.zip e a preparar magiskboot..."
+            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
@@ -316,29 +263,27 @@ jobs:
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
 
-              # Substitui o kernel stock pelo Image recém-compilado com KPM
-              cp "$KERNEL_IMG" ./kernel
+              # Substitui o kernel stock pelo Image recém-compilado
+              cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
               echo "Zeus-Kernel-boot.img gerado com sucesso!"
             else
-              echo "Aviso: Nenhum ficheiro .img encontrado dentro de boot.zip."
+              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
           else
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          rm -rf kp_work AnyKernel3 "$KERNEL_IMG"
-
-          # 5. Descarrega o APK oficial correspondente à mesma tag estável injetada no kernel
-          echo "A descarregar o APK oficial do KernelSU (${KSU_TAG})..."
+          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
+          echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           
           if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
             curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
-            echo "APK oficial do KernelSU (${KSU_TAG}) descarregado com sucesso!"
+            echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
           else
             echo "Aviso: Não foi possível obter o APK oficial do KernelSU para a tag ${KSU_TAG}."
           fi
@@ -348,7 +293,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
-          cd "$GITHUB_WORKSPACE"
+          cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
@@ -368,5 +313,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}) e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
