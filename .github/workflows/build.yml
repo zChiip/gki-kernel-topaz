@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + SUSFS + KPM + WireGuard
+name: Build Optimized GKI 5.15 KernelSU + KPM + WireGuard
 
 on:
   workflow_dispatch:
@@ -58,9 +58,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-susfs-kpm-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-kpm-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-susfs-kpm-
+            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-kpm-
             ccache-gki-5.15-ksu-
             ccache-gki-5.15-
 
@@ -70,7 +70,7 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Official Stable KernelSU and SUSFS
+      - name: Inject Official Stable KernelSU
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
           GIT_TERMINAL_PROMPT: "0"
@@ -80,9 +80,9 @@ jobs:
           cd "$GITHUB_WORKSPACE/gki_kernel/common"
           
           # Remove vestígios antigos caso existam
-          rm -rf KernelSU drivers/kernelsu susfs_repo
+          rm -rf KernelSU drivers/kernelsu
 
-          # 1. Injeta a última release estável oficial do KernelSU
+          # Injeta a última release estável oficial do KernelSU
           curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
           KSU_DIR=""
@@ -99,92 +99,6 @@ jobs:
             exit 1
           fi
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso em: ${KSU_DIR}"
-
-          # 2. Resolve e clona a versão estável mais recente do SUSFS (simonpunk/susfs4ksu)
-          SUSFS_GIT_URL="https://gitlab.com/simonpunk/susfs4ksu.git"
-          rm -rf susfs_repo
-
-          SUSFS_STABLE_TAG=$(curl -s "https://gitlab.com/api/v4/projects/simonpunk%2Fsusfs4ksu/repository/tags?per_page=100" \
-            | jq -r '[.[].name | select(test("rc|alpha|beta|dev|ci|test"; "i") | not)][0] // empty')
-
-          CLONED=0
-          if [ -n "$SUSFS_STABLE_TAG" ]; then
-            echo "Tag estável mais recente do SUSFS detectada: ${SUSFS_STABLE_TAG}"
-            for attempt in 1 2 3; do
-              echo "Clonando SUSFS ${SUSFS_STABLE_TAG} de ${SUSFS_GIT_URL} (tentativa ${attempt})..."
-              if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 --branch "${SUSFS_STABLE_TAG}" "$SUSFS_GIT_URL" susfs_repo 2>&1; then
-                CLONED=1
-                break
-              fi
-              rm -rf susfs_repo
-              sleep 2
-            done
-          fi
-
-          if [ "$CLONED" -ne 1 ]; then
-            echo "Fallback para clonagem direta da branch estável mais recente de ${SUSFS_GIT_URL}..."
-            for attempt in 1 2 3; do
-              if GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 clone --depth=1 "$SUSFS_GIT_URL" susfs_repo 2>&1; then
-                cd susfs_repo
-                LATEST_TAG=$(git tag -l | grep -ivE "rc|alpha|beta|dev|ci|test" | sort -V | tail -n 1 || true)
-                if [ -n "$LATEST_TAG" ]; then
-                  git fetch origin tag "$LATEST_TAG" --depth=1 || true
-                  git checkout "$LATEST_TAG" || true
-                  echo "Tag estável selecionada via git: ${LATEST_TAG}"
-                fi
-                cd "$GITHUB_WORKSPACE/gki_kernel/common"
-                CLONED=1
-                break
-              fi
-              rm -rf susfs_repo
-              sleep 2
-            done
-          fi
-
-          if [ "$CLONED" -ne 1 ] || [ ! -d "susfs_repo" ]; then
-            echo "Erro crítico: Falha ao clonar a versão estável mais recente de ${SUSFS_GIT_URL} sem credenciais."
-            exit 1
-          fi
-
-          # 3. Aplica os patches do SUSFS no kernel e no KernelSU
-          SUSFS_DIR="$(pwd)/susfs_repo"
-          COMMON_DIR="$(pwd)"
-
-          if [ -d "$SUSFS_DIR/kernel_patches/fs" ]; then
-            cp -r "$SUSFS_DIR/kernel_patches/fs/"* fs/ || true
-          fi
-          if [ -d "$SUSFS_DIR/kernel_patches/include/linux" ]; then
-            cp -r "$SUSFS_DIR/kernel_patches/include/linux/"* include/linux/ || true
-          fi
-          
-          # Patch no KernelSU + garantia de susfs_init() em kernelsu_init
-          KSU_PATCH="$SUSFS_DIR/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-          if [ -f "$KSU_PATCH" ]; then
-            (
-              cd "$KSU_DIR"
-              patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$KSU_PATCH" || true
-              find . -name "*.rej" -delete
-              python3 -c 'import glob, re; block = "\n#ifdef CONFIG_KSU_SUSFS\n\tsusfs_init();\n#endif\n"; pat = re.compile(r"(int\s+(?:__init\s+)?kernelsu_init\s*\([^)]*\)\s*\{)", re.M); [open(p, "w", encoding="utf-8").write(pat.sub(r"\1" + block, open(p, "r", encoding="utf-8", errors="ignore").read(), count=1)) for p in glob.glob("**/*.c", recursive=True) if ("kernelsu_init" in open(p, "r", encoding="utf-8", errors="ignore").read() and "susfs_init();" not in open(p, "r", encoding="utf-8", errors="ignore").read())]'
-            )
-          fi
-          
-          # Patch principal do SUSFS no kernel 5.15
-          cd "$COMMON_DIR"
-          for patch_file in susfs_repo/kernel_patches/50_add_susfs_in_gki*.patch; do
-            if [ -f "$patch_file" ]; then
-              echo "Aplicando patch: $patch_file"
-              patch -p1 --fuzz=3 --forward --batch --no-backup-if-mismatch < "$patch_file" || echo "Aviso: Algumas partes do patch SUSFS exigiram ajustes, mas prosseguindo..."
-            fi
-          done
-
-          if find . -name "*.rej" | grep -q .; then
-            echo "Erro crítico: Existem arquivos .rej após aplicar o patch do SUSFS no kernel:"
-            find . -name "*.rej"
-            exit 1
-          fi
-          
-          rm -rf "$SUSFS_DIR"
-          echo "SUSFS estável mais recente aplicado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
@@ -233,36 +147,22 @@ jobs:
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
 
-          # 6. OPÇÕES DO SUSFS OFICIAL (simonpunk/susfs4ksu)
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          # CONFIG_KSU_SUSFS_ENABLE_LOG is not set
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-
-          # 7. SUPORTE A SÍMBOLOS PARA KPM (KPATCH / KPATCH-NEXT)
+          # 6. SUPORTE A SÍMBOLOS PARA KPM (KPATCH / KPATCH-NEXT)
           CONFIG_KALLSYMS=y
           CONFIG_KALLSYMS_ALL=y
 
-          # 8. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
+          # 7. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
-          # 9. SEGURANÇA E PROTEÇÃO DE BASEBAND
+          # 8. SEGURANÇA E PROTEÇÃO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 10. ATIVAÇÃO DO FULL LTO
+          # 9. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -353,7 +253,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + SUSFS + KPM)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -461,5 +361,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), SUSFS, suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), suporte KPM e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
