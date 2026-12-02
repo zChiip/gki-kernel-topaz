@@ -154,13 +154,43 @@ jobs:
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
+          cat << 'EOF' >> build.config.gki.aarch64
+          POST_DEFCONFIG_CMDS="apply_zchip_fragment"
+          apply_zchip_fragment() {
+            if [ -f "${ROOT_DIR}/${KERNEL_DIR}/scripts/kconfig/merge_config.sh" ] && [ -f "${OUT_DIR}/.config" ]; then
+              (cd "${OUT_DIR}" && "${ROOT_DIR}/${KERNEL_DIR}/scripts/kconfig/merge_config.sh" -m -O "${OUT_DIR}" "${OUT_DIR}/.config" "${ROOT_DIR}/${KERNEL_DIR}/arch/arm64/configs/zchip_optimize.fragment")
+              make -C "${ROOT_DIR}/${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig
+            fi
+          }
+          EOF
+
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
+        env:
+          SPOOF_KERNEL_6_18: "true"
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
           
           cd gki_kernel/common
+
+          if [ "${SPOOF_KERNEL_6_18}" = "true" ]; then
+            GKI_6_18_VER=$(curl -fsSL "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" \
+              | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty')
+
+            if [ -z "$GKI_6_18_VER" ]; then
+              GKI_6_18_VER="6.18.32"
+            fi
+
+            SPOOF_VER=$(echo "$GKI_6_18_VER" | cut -d. -f1)
+            SPOOF_PATCH=$(echo "$GKI_6_18_VER" | cut -d. -f2)
+            SPOOF_SUB=$(echo "$GKI_6_18_VER" | cut -d. -f3)
+
+            sed -i -E "s/^(VERSION[[:space:]]*=[[:space:]]*).*/\1${SPOOF_VER}/" Makefile
+            sed -i -E "s/^(PATCHLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_PATCH}/" Makefile
+            sed -i -E "s/^(SUBLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_SUB}/" Makefile
+            echo "Spoof pareado com Android GKI 6.18: ${GKI_6_18_VER}"
+          fi
           
           # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
