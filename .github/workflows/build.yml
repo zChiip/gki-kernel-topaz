@@ -125,22 +125,27 @@ jobs:
                       print(f"Atualizado: {path}")
           EOF
 
-          # Contorna referência incompatível a lsm_static_call em lsm_hook.h na base 5.15
-          if [ -f "drivers/kernelsu/hook/lsm_hook.h" ]; then
+          # Contorna referências a lsm_static_call em lsm_hook.h / lsm_hook.c na base 5.15
           python3 - << 'EOF'
           import pathlib
 
-          p = pathlib.Path("drivers/kernelsu/hook/lsm_hook.h")
-          txt = p.read_text(encoding="utf-8", errors="ignore")
-          if "struct lsm_static_call;" in txt and "#if 0\nstruct lsm_static_call;\n#endif" not in txt:
-              txt = txt.replace(
-                  "struct lsm_static_call;",
-                  "#if 0\nstruct lsm_static_call;\n#endif",
-              )
-              p.write_text(txt, encoding="utf-8")
-              print("Atualizado: drivers/kernelsu/hook/lsm_hook.h")
+          for rel in ["drivers/kernelsu/hook/lsm_hook.h", "drivers/kernelsu/hook/lsm_hook.c"]:
+              p = pathlib.Path(rel)
+              if not p.exists():
+                  continue
+              lines = p.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+              changed = False
+              out = []
+              for line in lines:
+                  if "lsm_static_call" in line or "->scall" in line or ".scall" in line:
+                      out.append(f"/* compat-5.15: {line.rstrip()} */\n")
+                      changed = True
+                  else:
+                      out.append(line)
+              if changed:
+                  p.write_text("".join(out), encoding="utf-8")
+                  print(f"Ajustado para 5.15: {rel}")
           EOF
-          fi
 
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
