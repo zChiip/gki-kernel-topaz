@@ -97,6 +97,9 @@ jobs:
             fi
           fi
 
+          # Torna o include de asm/text-patching.h condicional quando ausente na árvore 5.15
+          find drivers/kernelsu -type f -exec sed -i 's|#include "asm/text-patching.h".*|#if defined(__has_include)\n#if __has_include(<asm/text-patching.h>)\n#include <asm/text-patching.h>\n#endif\n#endif|g' {} +
+
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
