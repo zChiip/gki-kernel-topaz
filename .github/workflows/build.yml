@@ -175,11 +175,14 @@ jobs:
           cd gki_kernel/common
 
           if [ "${SPOOF_KERNEL_6_18}" = "true" ]; then
-            GKI_6_18_VER=$(curl -fsSL "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" \
-              | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty')
+            GKI_6_18_VER="6.18.32"
+            RAW_JSON=$(curl -fsSL --max-time 15 "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" 2>/dev/null || true)
 
-            if [ -z "$GKI_6_18_VER" ]; then
-              GKI_6_18_VER="6.18.32"
+            if [ -n "$RAW_JSON" ] && printf '%s' "$RAW_JSON" | jq -e . >/dev/null 2>&1; then
+              PARSED_VER=$(printf '%s' "$RAW_JSON" | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)
+              if [ -n "$PARSED_VER" ]; then
+                GKI_6_18_VER="$PARSED_VER"
+              fi
             fi
 
             SPOOF_VER=$(echo "$GKI_6_18_VER" | cut -d. -f1)
