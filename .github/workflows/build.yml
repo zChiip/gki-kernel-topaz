@@ -126,21 +126,20 @@ jobs:
           EOF
 
           # Contorna referência incompatível a lsm_static_call em lsm_hook.h na base 5.15
-          LSM_H="drivers/kernelsu/hook/lsm_hook.h"
-          if [ -f "$LSM_H" ] && grep -q "lsm_static_call" "$LSM_H"; then
-            python3 - << 'EOF'
-            import pathlib
+          if [ -f "drivers/kernelsu/hook/lsm_hook.h" ]; then
+          python3 - << 'EOF'
+          import pathlib
 
-            p = pathlib.Path("drivers/kernelsu/hook/lsm_hook.h")
-            txt = p.read_text(encoding="utf-8", errors="ignore")
-            if "struct lsm_static_call;" in txt and "#if 0\nstruct lsm_static_call;\n#endif" not in txt:
-                txt = txt.replace(
-                    "struct lsm_static_call;",
-                    "#if 0\nstruct lsm_static_call;\n#endif",
-                )
-                p.write_text(txt, encoding="utf-8")
-                print("Atualizado: drivers/kernelsu/hook/lsm_hook.h")
-            EOF
+          p = pathlib.Path("drivers/kernelsu/hook/lsm_hook.h")
+          txt = p.read_text(encoding="utf-8", errors="ignore")
+          if "struct lsm_static_call;" in txt and "#if 0\nstruct lsm_static_call;\n#endif" not in txt:
+              txt = txt.replace(
+                  "struct lsm_static_call;",
+                  "#if 0\nstruct lsm_static_call;\n#endif",
+              )
+              p.write_text(txt, encoding="utf-8")
+              print("Atualizado: drivers/kernelsu/hook/lsm_hook.h")
+          EOF
           fi
 
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
