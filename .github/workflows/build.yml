@@ -98,7 +98,32 @@ jobs:
           fi
 
           # Torna o include de asm/text-patching.h condicional quando ausente na árvore 5.15
-          find drivers/kernelsu -type f -exec sed -i 's|#include "asm/text-patching.h".*|#if defined(__has_include)\n#if __has_include(<asm/text-patching.h>)\n#include <asm/text-patching.h>\n#endif\n#endif|g' {} +
+          python3 - << 'EOF'
+          import pathlib
+
+          replacement = (
+              '#if defined(__has_include)\n'
+              '#if __has_include(<asm/text-patching.h>)\n'
+              '#include <asm/text-patching.h>\n'
+              '#endif\n'
+              '#endif\n'
+          )
+
+          for path in pathlib.Path("drivers/kernelsu").rglob("*"):
+              if path.is_file():
+                  try:
+                      content = path.read_text(encoding="utf-8", errors="ignore")
+                  except OSError:
+                      continue
+                  if "asm/text-patching.h" in content:
+                      lines = content.splitlines(keepends=True)
+                      new_lines = [
+                          replacement if "asm/text-patching.h" in line else line
+                          for line in lines
+                      ]
+                      path.write_text("".join(new_lines), encoding="utf-8")
+                      print(f"Atualizado: {path}")
+          EOF
 
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
