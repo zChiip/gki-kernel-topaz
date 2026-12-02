@@ -86,6 +86,17 @@ jobs:
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
+
+          # Corrige compatibilidade de dentry_open_nonotify no kernel 5.15 GKI
+          UTIL_H="drivers/kernelsu/include/util.h"
+          if [ -f "$UTIL_H" ] && grep -q "dentry_open_nonotify" "$UTIL_H"; then
+            if grep -q "dentry_open_nonotify" include/linux/fs.h 2>/dev/null; then
+              grep -q "#include <linux/fs.h>" "$UTIL_H" || sed -i '1i #include <linux/fs.h>' "$UTIL_H"
+            else
+              sed -i 's/dentry_open_nonotify(&p, flags, current_cred())/dentry_open(\&p, flags, current_cred())/g' "$UTIL_H"
+            fi
+          fi
+
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
