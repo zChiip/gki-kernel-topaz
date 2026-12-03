@@ -2,9 +2,6 @@ name: Build Optimized GKI 5.15 KernelSU + WireGuard
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/build.yml"
 
 jobs:
   build:
@@ -25,10 +22,10 @@ jobs:
           sudo rm -rf /opt/android
           sudo apt-get clean
           sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
-
+          
           sudo swapoff -a || true
           sudo rm -f /swapfile
-
+          
           # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
@@ -43,8 +40,8 @@ jobs:
           sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
 
           sudo mkdir -p /usr/local/bin
-          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
-          sudo chmod +x /usr/local/bin/repo
+          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /local/bin/repo
+          sudo chmod +x /local/bin/repo
 
       - name: Resolve Latest Stable KernelSU Tag
         id: ksu
@@ -78,7 +75,7 @@ jobs:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd gki_kernel/common
-
+          
           # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu
 
@@ -89,30 +86,13 @@ jobs:
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
-
-          # Corrige compatibilidade de dentry_open_nonotify no kernel 5.15 GKI
-          python3 - << 'EOF'
-          import pathlib
-
-          fs_h = pathlib.Path("include/linux/fs.h")
-          util_h = pathlib.Path("drivers/kernelsu/include/util.h")
-          has_nonotify = fs_h.exists() and "dentry_open_nonotify" in fs_h.read_text(encoding="utf-8", errors="ignore")
-
-          if not has_nonotify and util_h.exists():
-              txt = util_h.read_text(encoding="utf-8", errors="ignore")
-              if "dentry_open_nonotify" in txt:
-                  txt = txt.replace("dentry_open_nonotify", "dentry_open")
-                  util_h.write_text(txt, encoding="utf-8")
-                  print("Corrigido dentry_open_nonotify -> dentry_open em drivers/kernelsu/include/util.h")
-          EOF
-
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
-
+          
           cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
@@ -174,52 +154,36 @@ jobs:
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-          cat << 'EOF' >> build.config.gki.aarch64
-          POST_DEFCONFIG_CMDS="apply_zchip_fragment"
-          apply_zchip_fragment() {
-            if [ -f "${ROOT_DIR}/${KERNEL_DIR}/scripts/kconfig/merge_config.sh" ] && [ -f "${OUT_DIR}/.config" ]; then
-              (cd "${OUT_DIR}" && "${ROOT_DIR}/${KERNEL_DIR}/scripts/kconfig/merge_config.sh" -m -O "${OUT_DIR}" "${OUT_DIR}/.config" "${ROOT_DIR}/${KERNEL_DIR}/arch/arm64/configs/zchip_optimize.fragment")
-              make -C "${ROOT_DIR}/${KERNEL_DIR}" O="${OUT_DIR}" olddefconfig
-            fi
-          }
-          EOF
-
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
-        env:
-          SPOOF_KERNEL_6_18: "true"
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
-
+          
           cd gki_kernel/common
 
-          if [ "${SPOOF_KERNEL_6_18}" = "true" ]; then
-            GKI_6_18_VER="6.18.32"
-            RAW_JSON=$(curl -fsSL --max-time 15 "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" 2>/dev/null || true)
-
-            if [ -n "$RAW_JSON" ] && printf '%s' "$RAW_JSON" | jq -e . >/dev/null 2>&1; then
-              PARSED_VER=$(printf '%s' "$RAW_JSON" | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)
-              if [ -n "$PARSED_VER" ]; then
-                GKI_6_18_VER="$PARSED_VER"
-              fi
+          # Spoof da versão do kernel para 6.18.x no Makefile
+          GKI_6_18_VER="6.18.32"
+          RAW_JSON=$(curl -fsSL --max-time 15 "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" 2>/dev/null || true)
+          if [ -n "$RAW_JSON" ] && printf '%s' "$RAW_JSON" | jq -e . >/dev/null 2>&1; then
+            PARSED_VER=$(printf '%s' "$RAW_JSON" | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)
+            if [ -n "$PARSED_VER" ]; then
+              GKI_6_18_VER="$PARSED_VER"
             fi
-
-            SPOOF_VER=$(echo "$GKI_6_18_VER" | cut -d. -f1)
-            SPOOF_PATCH=$(echo "$GKI_6_18_VER" | cut -d. -f2)
-            SPOOF_SUB=$(echo "$GKI_6_18_VER" | cut -d. -f3)
-
-            sed -i -E "s/^(VERSION[[:space:]]*=[[:space:]]*).*/\1${SPOOF_VER}/" Makefile
-            sed -i -E "s/^(PATCHLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_PATCH}/" Makefile
-            sed -i -E "s/^(SUBLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_SUB}/" Makefile
-            echo "Spoof pareado com Android GKI 6.18: ${GKI_6_18_VER}"
           fi
-
+          SPOOF_VER=$(echo "$GKI_6_18_VER" | cut -d. -f1)
+          SPOOF_PATCH=$(echo "$GKI_6_18_VER" | cut -d. -f2)
+          SPOOF_SUB=$(echo "$GKI_6_18_VER" | cut -d. -f3)
+          sed -i -E "s/^(VERSION[[:space:]]*=[[:space:]]*).*/\1${SPOOF_VER}/" Makefile
+          sed -i -E "s/^(PATCHLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_PATCH}/" Makefile
+          sed -i -E "s/^(SUBLEVEL[[:space:]]*=[[:space:]]*).*/\1${SPOOF_SUB}/" Makefile
+          echo "Spoof pareado com Android GKI 6.18: ${GKI_6_18_VER}"
+          
           # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
-
+          
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -229,17 +193,17 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-
+          
           # CONTROLE DE MEMÓRIA PARA O FULL LTO
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
-
+          
           ccache -s
-
+          
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
-
+          
           ccache -s
 
       - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
@@ -252,7 +216,7 @@ jobs:
           # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
-
+          
           # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
@@ -333,7 +297,7 @@ jobs:
           # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
           echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
           KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-
+          
           if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
             curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
             echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
