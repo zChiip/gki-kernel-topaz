@@ -166,6 +166,23 @@ jobs:
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
+
+          # Atualiza dinamicamente a versão 6.18.x exibida na string UTS_RELEASE (Configurações -> Versão do kernel)
+          SPOOF_618_VER="6.18.32"
+          GKI_618_JSON=$(curl -fsSL --max-time 15 "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" 2>/dev/null || true)
+          if [ -n "$GKI_618_JSON" ] && printf '%s' "$GKI_618_JSON" | jq -e . >/dev/null 2>&1; then
+            LATEST_618=$(printf '%s' "$GKI_618_JSON" | jq -r '[.. | objects | .kernel_version? // empty | select(startswith("6.18."))] | unique | sort_by(split(".") | map(tonumber)) | last // empty' 2>/dev/null || true)
+            if [ -n "$LATEST_618" ]; then
+              SPOOF_618_VER="$LATEST_618"
+            fi
+          fi
+          DISPLAY_KERNEL_RELEASE="${SPOOF_618_VER}-zeus-kernel"
+          echo "Versão exibida em Configurações (UTS_RELEASE): ${DISPLAY_KERNEL_RELEASE}"
+
+          # Aplica o DISPLAY_KERNEL_RELEASE no script de geração do UTS_RELEASE sem alterar o Makefile
+          if [ -f "scripts/mkcompile_h" ]; then
+            sed -i "s/UTS_RELEASE=\"[^\"]*\"/UTS_RELEASE=\"${DISPLAY_KERNEL_RELEASE}\"/g" scripts/mkcompile_h
+          fi
           
           cd ..
           export CC="ccache clang"
@@ -189,7 +206,7 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
+      - name: Package AnyKernel3, Stock Repack & Download Latest KernelSU APK
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
@@ -315,3 +332,4 @@ jobs:
               --title "$TITLE" \
               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}) e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
+```[cite: 6]
