@@ -86,6 +86,11 @@ jobs:
             echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
+
+          if [ -f "drivers/kernelsu/include/util.h" ]; then
+            sed -i 's/\bdentry_open_nonotify\b/dentry_open/g' drivers/kernelsu/include/util.h
+          fi
+
           echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
