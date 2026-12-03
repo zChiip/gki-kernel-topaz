@@ -176,8 +176,6 @@ jobs:
           EOF
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
-          echo "SKIP_DEFCONFIG_CHECK=1" >> build.config.gki.aarch64
-          echo "DEFCONFIG_CHECK=0" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
@@ -209,13 +207,27 @@ jobs:
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
 
-          # Alinha gki_defconfig com o defconfig resultante do fragmento para não falhar no savedefconfig check
-          mkdir -p /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common
-          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common gki_defconfig
-          python3 scripts/kconfig/merge_config.py -m -O /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common/.config arch/arm64/configs/zchip_optimize.fragment
-          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common olddefconfig
-          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common savedefconfig
-          cp /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common/defconfig arch/arm64/configs/gki_defconfig
+          OUT_COMMON="${GITHUB_WORKSPACE}/gki_kernel/out/android13-5.15/common"
+          mkdir -p "$OUT_COMMON"
+          make -j$(nproc) ARCH=arm64 LLVM=1 O="$OUT_COMMON" gki_defconfig
+
+          while IFS= read -r line; do
+            clean=$(echo "$line" | sed 's/#.*//' | xargs)
+            [ -z "$clean" ] && continue
+            if [[ "$clean" == *=* ]]; then
+              key="${clean%%=*}"
+              val="${clean#*=}"
+              if [ "$val" = "y" ]; then
+                ./scripts/config --file "$OUT_COMMON/.config" --enable "$key"
+              elif [ "$val" = "n" ]; then
+                ./scripts/config --file "$OUT_COMMON/.config" --disable "$key"
+              else
+                ./scripts/config --file "$OUT_COMMON/.config" --set-val "$key" "${val//\"/}"
+              fi
+            fi
+          done < arch/arm64/configs/zchip_optimize.fragment
+
+          make -j$(nproc) ARCH=arm64 LLVM=1 O="$OUT_COMMON" olddefconfig
           
           cd ..
           export CC="ccache clang"
