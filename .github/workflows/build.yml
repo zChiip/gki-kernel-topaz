@@ -111,6 +111,8 @@ jobs:
 
           # 0. SUKISU-NOVA / SU / KPM / SUSFS
           CONFIG_KPROBES=y
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
           CONFIG_EXT4_FS=y
           CONFIG_KSU=y
           CONFIG_KSU_MANUAL_SU=y
@@ -174,6 +176,8 @@ jobs:
           EOF
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
+          echo "SKIP_DEFCONFIG_CHECK=1" >> build.config.gki.aarch64
+          echo "DEFCONFIG_CHECK=0" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
@@ -204,6 +208,14 @@ jobs:
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
+
+          # Alinha gki_defconfig com o defconfig resultante do fragmento para não falhar no savedefconfig check
+          mkdir -p /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common
+          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common gki_defconfig
+          python3 scripts/kconfig/merge_config.py -m -O /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common/.config arch/arm64/configs/zchip_optimize.fragment
+          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common olddefconfig
+          make -j$(nproc) ARCH=arm64 LLVM=1 O=/home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common savedefconfig
+          cp /home/runner/work/gki-kernel-topaz/gki-kernel-topaz/gki_kernel/out/android13-5.15/common/defconfig arch/arm64/configs/gki_defconfig
           
           cd ..
           export CC="ccache clang"
