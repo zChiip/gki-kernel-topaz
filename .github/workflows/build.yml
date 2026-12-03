@@ -179,28 +179,16 @@ jobs:
           DISPLAY_KERNEL_RELEASE="${SPOOF_618_VER}-zeus-kernel"
           echo "Versao exibida do kernel: ${DISPLAY_KERNEL_RELEASE}"
 
-          # Injeta o UTS_RELEASE final dentro de scripts/mkcompile_h logo antes de gerar o compile.h
+          # Força UTS_RELEASE dentro de scripts/mkcompile_h antes de gerar compile.h
           if [ -f "scripts/mkcompile_h" ]; then
-            python3 -c '
-from pathlib import Path
-import os
-
-p = Path("scripts/mkcompile_h")
-txt = p.read_text(encoding="utf-8", errors="ignore")
-rel = os.environ["DISPLAY_KERNEL_RELEASE"]
-inject = f"\nUTS_RELEASE=\"{rel}\"\n"
-
-if "printf \x27#define UTS_RELEASE" in txt:
-    txt = txt.replace("printf \x27#define UTS_RELEASE", inject + "printf \x27#define UTS_RELEASE", 1)
-elif "echo \"#define UTS_RELEASE" in txt:
-    txt = txt.replace("echo \"#define UTS_RELEASE", inject + "echo \"#define UTS_RELEASE", 1)
-elif "cat <<EOF" in txt:
-    txt = txt.replace("cat <<EOF", inject + "cat <<EOF", 1)
-else:
-    txt = txt + inject
-
-p.write_text(txt, encoding="utf-8")
-'
+            awk -v ver="$DISPLAY_KERNEL_RELEASE" '
+              /UTS_RELEASE/ && !done {
+                print "UTS_RELEASE=\"" ver "\""
+                done=1
+              }
+              { print }
+            ' scripts/mkcompile_h > scripts/mkcompile_h.tmp && mv scripts/mkcompile_h.tmp scripts/mkcompile_h
+            chmod +x scripts/mkcompile_h
           fi
           
           cd ..
@@ -221,7 +209,7 @@ p.write_text(txt, encoding="utf-8")
           
           ccache -s
           
-          DISPLAY_KERNEL_RELEASE="${DISPLAY_KERNEL_RELEASE}" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
+          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           
           ccache -s
           find out -name "compile.h" -exec grep -n "UTS_RELEASE" {} + 2>/dev/null || true
