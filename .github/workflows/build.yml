@@ -87,11 +87,29 @@ jobs:
             exit 1
           fi
 
-          if [ -f "drivers/kernelsu/include/util.h" ]; then
-            sed -i 's/\bdentry_open_nonotify\b/dentry_open/g' drivers/kernelsu/include/util.h
+          # 1. Substitui dentry_open_nonotify (ausente no 5.15) por dentry_open
+          find drivers/kernelsu -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i 's/\bdentry_open_nonotify\b/dentry_open/g' {} +
+
+          # 2. Guarda asm/text-patching.h (ausente no 5.15) apenas para kernels >= 6.0
+          if [ -f "drivers/kernelsu/hook/patch_memory.h" ]; then
+            python3 - << 'PY'
+          from pathlib import Path
+
+          p = Path("drivers/kernelsu/hook/patch_memory.h")
+          text = p.read_text()
+          lines = []
+          for line in text.splitlines(keepends=True):
+              if "asm/text-patching.h" in line:
+                  lines.append("#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)\n")
+                  lines.append(line)
+                  lines.append("#endif\n")
+              else:
+                  lines.append(line)
+          p.write_text("".join(lines))
+          PY
           fi
 
-          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
+          echo "KernelSU estável oficial (${KSU_TAG}) injetado e ajustado para 5.15!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
