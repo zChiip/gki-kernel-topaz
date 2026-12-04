@@ -171,17 +171,36 @@ jobs:
               SPOOF_618_VER="$LATEST_618"
             fi
           fi
+
+          SPOOF_MAJOR=$(printf '%s' "$SPOOF_618_VER" | cut -d. -f1)
+          SPOOF_MINOR=$(printf '%s' "$SPOOF_618_VER" | cut -d. -f2)
+          SPOOF_PATCH=$(printf '%s' "$SPOOF_618_VER" | cut -d. -f3)
           DISPLAY_KERNEL_RELEASE="${SPOOF_618_VER}-zeus-kernel"
           echo "Versao exibida do kernel: ${DISPLAY_KERNEL_RELEASE}"
 
-          # Força o setlocalversion a retornar a versão completa 6.18.x-zeus-kernel
-          cat << EOF > scripts/setlocalversion
+          # Substitui VERSION, PATCHLEVEL e SUBLEVEL no Makefile para não prefixar 5.15.223
+          sed -i "s/^VERSION = .*/VERSION = ${SPOOF_MAJOR}/" Makefile
+          sed -i "s/^PATCHLEVEL = .*/PATCHLEVEL = ${SPOOF_MINOR}/" Makefile
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${SPOOF_PATCH}/" Makefile
+          sed -i "s/^EXTRAVERSION =.*/EXTRAVERSION =/" Makefile
+
+          # Faz setlocalversion retornar apenas o sufixo -zeus-kernel
+          cat << 'EOF' > scripts/setlocalversion
           #!/bin/sh
-          printf '%s\n' "${DISPLAY_KERNEL_RELEASE}"
+          printf '%s\n' "-zeus-kernel"
           EOF
           chmod +x scripts/setlocalversion
-          
+
           cd ..
+
+          # Limpa artefatos de versão anteriores para forçar nova geração com 6.18.x-zeus-kernel
+          rm -rf out/android13-5.15/common/include/generated/utsrelease.h \
+                 out/android13-5.15/common/include/generated/compile.h \
+                 out/android13-5.15/common/include/config/kernel.release \
+                 out/android13-5.15/common/init/version.o \
+                 out/android13-5.15/common/init/version-timestamp.o \
+                 out/android13-5.15/common/init/version.a 2>/dev/null || true
+
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
@@ -204,7 +223,7 @@ jobs:
           ccache -s
           KERNEL_IMG="out/android13-5.15/dist/Image"
           if [ -f "$KERNEL_IMG" ]; then
-            strings "$KERNEL_IMG" | grep -E "Linux version |5\.15\.223-Zeus-Kernel|6\.18\." | head -n 10 || true
+            strings "$KERNEL_IMG" | grep -E "Linux version |5\.15\.223|6\.18\." | head -n 10 || true
           fi
 
       - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
