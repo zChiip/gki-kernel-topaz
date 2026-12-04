@@ -37,7 +37,7 @@ jobs:
       - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip binutils
 
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
@@ -94,7 +94,7 @@ jobs:
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
           
           cat << 'EOF' > $FRAG
-          CONFIG_LOCALVERSION="-Zeus-Kernel"
+          CONFIG_LOCALVERSION=""
           # CONFIG_LOCALVERSION_AUTO is not set
 
           # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
@@ -161,13 +161,8 @@ jobs:
           export CCACHE_COMPRESS=1
           
           cd gki_kernel/common
-          
-          # Força o setlocalversion a retornar estritamente a tag personalizada
-          echo '#!/bin/sh' > scripts/setlocalversion
-          echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
-          chmod +x scripts/setlocalversion
 
-          # Atualiza dinamicamente a versão 6.18.x exibida na versão do kernel
+          # Resolve dinamicamente a versão 6.18.x
           SPOOF_618_VER="6.18.32"
           GKI_618_JSON=$(curl -fsSL --max-time 15 "https://source.android.com/docs/core/architecture/kernel/gki-android17-6_18-release-builds.json" 2>/dev/null || true)
           if [ -n "$GKI_618_JSON" ] && printf '%s' "$GKI_618_JSON" | jq -e . >/dev/null 2>&1; then
@@ -179,17 +174,12 @@ jobs:
           DISPLAY_KERNEL_RELEASE="${SPOOF_618_VER}-zeus-kernel"
           echo "Versao exibida do kernel: ${DISPLAY_KERNEL_RELEASE}"
 
-          # Força UTS_RELEASE logo antes da geração de #define UTS_RELEASE no scripts/mkcompile_h
-          if [ -f "scripts/mkcompile_h" ]; then
-            awk -v ver="$DISPLAY_KERNEL_RELEASE" '
-              /#define UTS_RELEASE/ && !done {
-                print "UTS_RELEASE=\"" ver "\""
-                done=1
-              }
-              { print }
-            ' scripts/mkcompile_h > scripts/mkcompile_h.tmp && mv scripts/mkcompile_h.tmp scripts/mkcompile_h
-            chmod +x scripts/mkcompile_h
-          fi
+          # Força o setlocalversion a retornar a versão completa 6.18.x-zeus-kernel
+          cat << EOF > scripts/setlocalversion
+          #!/bin/sh
+          printf '%s\n' "${DISPLAY_KERNEL_RELEASE}"
+          EOF
+          chmod +x scripts/setlocalversion
           
           cd ..
           export CC="ccache clang"
@@ -212,7 +202,10 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           
           ccache -s
-          find out -name "compile.h" -exec grep -n "UTS_RELEASE" {} + 2>/dev/null || true
+          KERNEL_IMG="out/android13-5.15/dist/Image"
+          if [ -f "$KERNEL_IMG" ]; then
+            strings "$KERNEL_IMG" | grep -E "Linux version |5\.15\.223-Zeus-Kernel|6\.18\." | head -n 10 || true
+          fi
 
       - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
         env:
