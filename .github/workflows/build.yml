@@ -179,10 +179,10 @@ jobs:
           DISPLAY_KERNEL_RELEASE="${SPOOF_618_VER}-zeus-kernel"
           echo "Versao exibida do kernel: ${DISPLAY_KERNEL_RELEASE}"
 
-          # Força UTS_RELEASE dentro de scripts/mkcompile_h antes de gerar compile.h
+          # Força UTS_RELEASE logo antes da geração de #define UTS_RELEASE no scripts/mkcompile_h
           if [ -f "scripts/mkcompile_h" ]; then
             awk -v ver="$DISPLAY_KERNEL_RELEASE" '
-              /UTS_RELEASE/ && !done {
+              /#define UTS_RELEASE/ && !done {
                 print "UTS_RELEASE=\"" ver "\""
                 done=1
               }
