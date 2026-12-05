@@ -40,7 +40,7 @@ jobs:
           sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
 
           sudo mkdir -p /usr/local/bin
-          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
       - name: Resolve Latest SukiSU-Nova Release Tag
@@ -82,11 +82,11 @@ jobs:
           # Remove vestígios antigos de KernelSU / SukiSU caso existam
           rm -rf KernelSU drivers/kernelsu
 
-          # Tenta injetar via setup.sh oficial do SukiSU-Nova para a tag resolvida
-          if curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${SUKISU_TAG}/kernel/setup.sh" | bash -s "${SUKISU_TAG}"; then
-            echo "Setup via tag ${SUKISU_TAG} executado."
-          elif curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash; then
-            echo "Setup via branch main executado."
+          # Injeta o SukiSU-Nova usando o setup.sh do repositório shirkneko/SukiSU
+          if curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin; then
+            echo "Setup via shirkneko/SukiSU (builtin) executado."
+          elif curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${SUKISU_TAG}/kernel/setup.sh" | bash -s "${SUKISU_TAG}"; then
+            echo "Setup via SukiSU-Nova (${SUKISU_TAG}) executado."
           else
             echo "Fallback: clonando repositório SukiSU-Nova..."
             git clone --depth=1 --branch "${SUKISU_TAG}" https://github.com/SukiSU-Nova/SukiSU-Nova.git /tmp/sukisu_repo || \
@@ -99,7 +99,6 @@ jobs:
             rm -rf /tmp/sukisu_repo
           fi
 
-          # Garante integração do driver no Makefile e Kconfig de drivers/ se necessário
           if [ -d "drivers/kernelsu" ]; then
             grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
             grep -q "CONFIG_KSU" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
@@ -169,9 +168,8 @@ jobs:
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 8. VIRTUALIZAÇÃO / SUPORTE A KVM (ARM64)
-          CONFIG_VIRTUALIZATION=y
-          CONFIG_KVM=y
+          # 8. SUPORTE A KPM (KERNEL PATCH MODULE)
+          CONFIG_KPM=y
 
           # 9. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
@@ -179,8 +177,8 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Habilita opções de SuisFS/SUSFS somente se existirem no Kconfig da árvore/driver
-          if grep -rq "CONFIG_KSU_SUSFS" drivers/kernelsu/ fs/ 2>/dev/null; then
+          # Habilita opções de SuisFS/SUSFS caso os símbolos estejam presentes na árvore/driver
+          if grep -rq "CONFIG_KSU_SUSFS" KernelSU/ drivers/kernelsu/ fs/ 2>/dev/null; then
             cat << 'EOF' >> $FRAG
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
@@ -250,7 +248,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + SukiSU-Nova + KVM)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + SukiSU-Nova + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -320,7 +318,7 @@ jobs:
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          # 5. Baixa o APK do SukiSU-Nova correspondente à mesma tag/release injetada no kernel
+          # 5. Baixa o APK do SukiSU-Nova correspondente à mesma release/tag resolvida
           echo "Baixando o APK do SukiSU-Nova (${SUKISU_TAG})..."
           SUKISU_APK_URL=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/tags/${SUKISU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
 
@@ -360,5 +358,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_TAG}), KVM e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_TAG}), KPM, SuisFS e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
