@@ -2,9 +2,6 @@ name: Build Optimized GKI 5.15 SukiSU-Nova + WireGuard
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 jobs:
   build:
