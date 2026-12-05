@@ -2,6 +2,9 @@ name: Build Optimized GKI 5.15 SukiSU-Nova + WireGuard
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
   build:
@@ -26,7 +29,6 @@ jobs:
           sudo swapoff -a || true
           sudo rm -f /swapfile
           
-          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -79,10 +81,8 @@ jobs:
         run: |
           cd gki_kernel/common
           
-          # Remove vestígios antigos de KernelSU / SukiSU caso existam
           rm -rf KernelSU drivers/kernelsu
 
-          # Injeta o SukiSU-Nova usando o setup.sh do repositório shirkneko/SukiSU
           if curl -fLSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin; then
             echo "Setup via shirkneko/SukiSU (builtin) executado."
           elif curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${SUKISU_TAG}/kernel/setup.sh" | bash -s "${SUKISU_TAG}"; then
@@ -177,7 +177,6 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Habilita opções de SuisFS/SUSFS caso os símbolos estejam presentes na árvore/driver
           if grep -rq "CONFIG_KSU_SUSFS" KernelSU/ drivers/kernelsu/ fs/ 2>/dev/null; then
             cat << 'EOF' >> $FRAG
           CONFIG_KSU_SUSFS=y
@@ -195,29 +194,9 @@ jobs:
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-          # Desativa o bloqueio de savedefconfig no build/build.sh da AOSP
           cd ..
-          python3 -c '
-with open("build/build.sh", "r") as f:
-    content = f.read()
-
-old_block = """    if [ $RES -ne 0 ]; then
-      echo ERROR: savedefconfig does not match ${KERNEL_DIR}/${GKI_DEFCONFIG_FRAGMENT:-arch/arm64/configs/gki_defconfig}
-      return 1
-    fi"""
-
-new_block = """    if [ $RES -ne 0 ]; then
-      echo "AVISO: savedefconfig difere do gki_defconfig (ignorado por zchip)"
-    fi"""
-
-if old_block in content:
-    content = content.replace(old_block, new_block)
-else:
-    content = content.replace("return 1", "# return 1 # bypassed savedefconfig check")
-
-with open("build/build.sh", "w") as f:
-    f.write(content)
-'
+          sed -i 's/savedefconfig does not match/savedefconfig ignored/g' build/build.sh
+          sed -i '/savedefconfig ignored/{n;s/return 1/true/}' build/build.sh
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
@@ -227,7 +206,6 @@ with open("build/build.sh", "w") as f:
           
           cd gki_kernel/common
           
-          # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
@@ -242,7 +220,6 @@ with open("build/build.sh", "w") as f:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
           
-          # CONTROLE DE MEMÓRIA PARA O FULL LTO
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
@@ -261,11 +238,9 @@ with open("build/build.sh", "w") as f:
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
           
-          # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -305,12 +280,10 @@ with open("build/build.sh", "w") as f:
           write_boot;
           EOF
 
-          # 3. Compacta o pacote AnyKernel3
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
           if [ -f "boot.zip" ]; then
             echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
@@ -328,7 +301,6 @@ with open("build/build.sh", "w") as f:
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
 
-              # Substitui o kernel stock pelo Image recém-compilado
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
@@ -342,7 +314,6 @@ with open("build/build.sh", "w") as f:
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          # 5. Baixa o APK do SukiSU-Nova correspondente à mesma release/tag resolvida
           echo "Baixando o APK do SukiSU-Nova (${SUKISU_TAG})..."
           SUKISU_APK_URL=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/tags/${SUKISU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
 
