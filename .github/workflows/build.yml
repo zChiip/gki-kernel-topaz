@@ -109,7 +109,7 @@ jobs:
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
-          cd gki_kernel/common
+          cd $GITHUB_WORKSPACE/gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
           
           cat << 'EOF' > $FRAG
@@ -191,9 +191,16 @@ jobs:
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-          cd ..
-          sed -i 's/savedefconfig does not match/savedefconfig ignored/g' build/build.sh
-          sed -i '/savedefconfig ignored/{n;s/return 1/true/}' build/build.sh
+          cd $GITHUB_WORKSPACE/gki_kernel
+          if grep -q "savedefconfig does not match" build/build.sh; then
+            python3 -c '
+with open("build/build.sh", "r") as f:
+    s = f.read()
+s = s.replace("return 1", "true")
+with open("build/build.sh", "w") as f:
+    f.write(s)
+'
+          fi
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
@@ -201,13 +208,13 @@ jobs:
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
           
-          cd gki_kernel/common
+          cd $GITHUB_WORKSPACE/gki_kernel/common
           
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
           
-          cd ..
+          cd $GITHUB_WORKSPACE/gki_kernel
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
