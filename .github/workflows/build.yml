@@ -191,17 +191,6 @@ jobs:
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-          cd $GITHUB_WORKSPACE/gki_kernel
-          if grep -q "savedefconfig does not match" build/build.sh; then
-            python3 -c '
-with open("build/build.sh", "r") as f:
-    s = f.read()
-s = s.replace("return 1", "true")
-with open("build/build.sh", "w") as f:
-    f.write(s)
-'
-          fi
-
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
