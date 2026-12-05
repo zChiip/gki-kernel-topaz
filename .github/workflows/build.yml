@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + WireGuard
+name: Build Optimized GKI 5.15 SukiSU-Nova + WireGuard
 
 on:
   workflow_dispatch:
@@ -45,15 +45,15 @@ jobs:
       - name: Resolve Latest SukiSU-Nova Release Tag
         id: sukisu
         run: |
-          SUKISU_TAG=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest" | jq -r '.tag_name')
+          SUKISU_TAG=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest" | jq -r '.tag_name // empty')
           if [ -z "$SUKISU_TAG" ] || [ "$SUKISU_TAG" = "null" ]; then
             SUKISU_TAG=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases" | jq -r '.[0].tag_name // empty')
           fi
           if [ -z "$SUKISU_TAG" ] || [ "$SUKISU_TAG" = "null" ]; then
-            echo "Erro crítico: Não foi possível detectar a release mais recente do SukiSU-Nova."
+            echo "Erro crítico: Não foi possível detectar a tag do SukiSU-Nova."
             exit 1
           fi
-          echo "Release detectada do SukiSU-Nova: ${SUKISU_TAG}"
+          echo "Tag detectada do SukiSU-Nova: ${SUKISU_TAG}"
           echo "tag=${SUKISU_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
@@ -68,7 +68,8 @@ jobs:
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
         run: |
-          mkdir -p gki_kernel && cd gki_kernel
+          mkdir -p "$GITHUB_WORKSPACE/gki_kernel"
+          cd "$GITHUB_WORKSPACE/gki_kernel"
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
@@ -76,7 +77,7 @@ jobs:
         env:
           SUKISU_TAG: ${{ steps.sukisu.outputs.tag }}
         run: |
-          cd gki_kernel/common
+          cd "$GITHUB_WORKSPACE/gki_kernel/common"
 
           rm -rf KernelSU drivers/kernelsu
 
@@ -165,14 +166,15 @@ jobs:
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 8. SUPORTE A KPM (KERNEL PATCH MODULE)
-          CONFIG_KPM=y
-
-          # 9. ATIVAÇÃO DO FULL LTO
+          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
+
+          if grep -rq "config KPM" KernelSU/ drivers/kernelsu/ arch/arm64/ 2>/dev/null; then
+            echo "CONFIG_KPM=y" >> "$FRAG"
+          fi
 
           if grep -rq "CONFIG_KSU_SUSFS" KernelSU/ drivers/kernelsu/ fs/ 2>/dev/null; then
             cat << 'EOF' >> "$FRAG"
@@ -190,25 +192,6 @@ jobs:
           fi
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
-
-          cd "$GITHUB_WORKSPACE/gki_kernel"
-          python3 -c '
-from pathlib import Path
-for p in Path("build").rglob("*.sh"):
-    txt = p.read_text(errors="ignore")
-    if "savedefconfig" in txt:
-        lines = txt.splitlines()
-        out = []
-        armed = False
-        for line in lines:
-            if "savedefconfig" in line:
-                armed = True
-            elif armed and "return 1" in line:
-                line = line.replace("return 1", "# return 1")
-                armed = False
-            out.append(line)
-        p.write_text("\n".join(out) + "\n")
-'
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
@@ -259,7 +242,7 @@ for p in Path("build").rglob("*.sh"):
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + SukiSU-Nova + KPM)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + SukiSU-Nova)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -292,9 +275,9 @@ for p in Path("build").rglob("*.sh"):
           write_boot;
           EOF
 
-          cd AnyKernel3
+          cd "$GITHUB_WORKSPACE/AnyKernel3"
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
-          cd ..
+          cd "$GITHUB_WORKSPACE"
 
           if [ -f "boot.zip" ]; then
             echo "Extraindo boot.zip e preparando magiskboot..."
@@ -365,5 +348,5 @@ for p in Path("build").rglob("*.sh"):
               --repo "$GITHUB_REPOSITORY" \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
-              --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_TAG}), KPM, SuisFS e WireGuard para Redmi Note 12 (tapas/topaz)."
+              --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_TAG}) e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
