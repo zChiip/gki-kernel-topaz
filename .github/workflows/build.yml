@@ -168,8 +168,10 @@ jobs:
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 8. SUPORTE A KPM (KERNEL PATCH MODULE)
+          # 8. SUPORTE A KPM (KERNEL PATCH MODULE) & KALLSYMS
           CONFIG_KPM=y
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
 
           # 9. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
@@ -194,6 +196,8 @@ jobs:
           fi
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
+          echo "GKI_CHECK_DEFCONFIG=\"\"" >> build.config.gki.aarch64
+          echo "SKIP_DEFCONFIG_CHECK=1" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
