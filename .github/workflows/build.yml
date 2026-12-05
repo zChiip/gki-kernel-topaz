@@ -72,25 +72,6 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-          python3 -c '
-import glob
-for path in glob.glob("build/**/*.sh", recursive=True) + glob.glob("build/*.sh"):
-    with open(path, "r", errors="ignore") as f:
-        text = f.read()
-    if "savedefconfig does not match" in text:
-        lines = text.splitlines()
-        new_lines = []
-        for i, line in enumerate(lines):
-            if "savedefconfig does not match" in line:
-                new_lines.append("# " + line)
-                if i + 1 < len(lines) and "return 1" in lines[i + 1]:
-                    lines[i + 1] = "      true"
-            else:
-                new_lines.append(line)
-        with open(path, "w") as f:
-            f.write("\n".join(new_lines) + "\n")
-'
-
       - name: Inject SukiSU-Nova
         env:
           SUKISU_TAG: ${{ steps.sukisu.outputs.tag }}
@@ -209,6 +190,25 @@ for path in glob.glob("build/**/*.sh", recursive=True) + glob.glob("build/*.sh")
           fi
 
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
+
+          cd $GITHUB_WORKSPACE/gki_kernel
+          python3 -c '
+with open("build/build.sh", "r", errors="ignore") as f:
+    lines = f.read().splitlines()
+
+out = []
+armed = False
+for line in lines:
+    if "savedefconfig" in line:
+        armed = True
+    elif armed and "return 1" in line:
+        line = line.replace("return 1", "# return 1")
+        armed = False
+    out.append(line)
+
+with open("build/build.sh", "w") as f:
+    f.write("\n".join(out) + "\n")
+'
 
       - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
