@@ -1,17 +1,7 @@
-name: Build Optimized GKI 5.15 Multi-Manager Kernel
+name: Build Optimized GKI 5.15 SukiSU-Nova + KPM
 
 on:
-  workflow_dispatch:
-    inputs:
-      kernel_base:
-        description: "Base do driver no kernel: sukisu_nova, next ou official"
-        required: true
-        default: "sukisu_nova"
-        type: choice
-        options:
-          - sukisu_nova
-          - next
-          - official
+  workflow_dispatch: {}
 
 jobs:
   build:
@@ -46,99 +36,51 @@ jobs:
       - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip file
 
           sudo mkdir -p /usr/local/bin
           sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
-      - name: Resolve Latest Stable Releases (No CI)
-        id: resolve_versions
-        env:
-          KERNEL_BASE: ${{ github.event.inputs.kernel_base || 'sukisu_nova' }}
+      - name: Resolve Latest Stable SukiSU-Nova Release (No CI)
+        id: resolve_sukisu
         run: |
-          get_latest_stable_release_json() {
-            local repo="$1"
-            local json=""
-            local tag=""
+          REPO="SukiSU-Nova/SukiSU-Nova"
+          JSON=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null || true)
+          TAG=$(echo "$JSON" | jq -r '.tag_name // empty' 2>/dev/null || true)
 
-            json=$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" 2>/dev/null || true)
-            tag=$(echo "$json" | jq -r '.tag_name // empty' 2>/dev/null || true)
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ] || echo "$TAG" | grep -qiE '(^|[-_.])(ci|nightly|alpha|beta|rc|dev)([-_.]|$)'; then
+            JSON=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=30" 2>/dev/null | jq -c '
+              [.[] | select(
+                (.draft == false) and
+                (.prerelease == false) and
+                ((.tag_name // "") | test("(^|[-_.])(ci|nightly|alpha|beta|rc|dev)([-_.]|$)"; "i") | not)
+              )][0] // empty
+            ' 2>/dev/null || true)
+            TAG=$(echo "$JSON" | jq -r '.tag_name // empty' 2>/dev/null || true)
+          fi
 
-            if [ -z "$tag" ] || [ "$tag" = "null" ] || echo "$tag" | grep -qiE '(^|[-_.])(ci|nightly|alpha|beta|rc|dev)([-_.]|$)'; then
-              json=$(curl -fsSL "https://api.github.com/repos/${repo}/releases?per_page=30" 2>/dev/null | jq -c '
-                [.[] | select(
-                  (.draft == false) and
-                  (.prerelease == false) and
-                  ((.tag_name // "") | test("(^|[-_.])(ci|nightly|alpha|beta|rc|dev)([-_.]|$)"; "i") | not)
-                )][0] // empty
-              ' 2>/dev/null || true)
-              tag=$(echo "$json" | jq -r '.tag_name // empty' 2>/dev/null || true)
-            fi
+          if [ -z "$TAG" ] || [ "$TAG" = "null" ]; then
+            echo "Erro critico: Nao foi possivel encontrar release estavel (sem CI) para ${REPO}." >&2
+            exit 1
+          fi
 
-            if [ -z "$tag" ] || [ "$tag" = "null" ]; then
-              echo "Erro critico: Nao foi possivel encontrar release estavel (sem CI) para ${repo}." >&2
-              return 1
-            fi
+          APK_URL=$(echo "$JSON" | jq -r '[.assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
 
-            echo "$json"
-          }
-
-          KSU_OFFICIAL_JSON=$(get_latest_stable_release_json "tiann/KernelSU")
-          KSU_NEXT_JSON=$(get_latest_stable_release_json "KernelSU-Next/KernelSU-Next")
-          SUKISU_NOVA_JSON=$(get_latest_stable_release_json "SukiSU-Nova/SukiSU-Nova")
-
-          KSU_OFFICIAL_TAG=$(echo "$KSU_OFFICIAL_JSON" | jq -r '.tag_name')
-          KSU_NEXT_TAG=$(echo "$KSU_NEXT_JSON" | jq -r '.tag_name')
-          SUKISU_NOVA_TAG=$(echo "$SUKISU_NOVA_JSON" | jq -r '.tag_name')
-
-          KSU_OFFICIAL_APK_URL=$(echo "$KSU_OFFICIAL_JSON" | jq -r '[.assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
-          KSU_NEXT_APK_URL=$(echo "$KSU_NEXT_JSON" | jq -r '[.assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
-          SUKISU_NOVA_APK_URL=$(echo "$SUKISU_NOVA_JSON" | jq -r '[.assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0] // empty')
-
-          case "$KERNEL_BASE" in
-            next)
-              ACTIVE_REPO="KernelSU-Next/KernelSU-Next"
-              ACTIVE_TAG="$KSU_NEXT_TAG"
-              ACTIVE_LABEL="KernelSU-Next"
-              ;;
-            official)
-              ACTIVE_REPO="tiann/KernelSU"
-              ACTIVE_TAG="$KSU_OFFICIAL_TAG"
-              ACTIVE_LABEL="KernelSU"
-              ;;
-            sukisu_nova|*)
-              KERNEL_BASE="sukisu_nova"
-              ACTIVE_REPO="SukiSU-Nova/SukiSU-Nova"
-              ACTIVE_TAG="$SUKISU_NOVA_TAG"
-              ACTIVE_LABEL="SukiSU-Nova"
-              ;;
-          esac
-
-          echo "Base do kernel: ${ACTIVE_LABEL} (${ACTIVE_REPO} @ ${ACTIVE_TAG})"
-          echo "Estaveis mais recentes -> KernelSU: ${KSU_OFFICIAL_TAG} | KernelSU-Next: ${KSU_NEXT_TAG} | SukiSU-Nova: ${SUKISU_NOVA_TAG}"
-
+          echo "SukiSU-Nova estavel selecionada: ${TAG}"
           {
-            echo "active_base=${KERNEL_BASE}"
-            echo "active_repo=${ACTIVE_REPO}"
-            echo "active_tag=${ACTIVE_TAG}"
-            echo "active_label=${ACTIVE_LABEL}"
-            echo "ksu_official_tag=${KSU_OFFICIAL_TAG}"
-            echo "ksu_next_tag=${KSU_NEXT_TAG}"
-            echo "sukisu_nova_tag=${SUKISU_NOVA_TAG}"
-            echo "ksu_official_apk_url=${KSU_OFFICIAL_APK_URL}"
-            echo "ksu_next_apk_url=${KSU_NEXT_APK_URL}"
-            echo "sukisu_nova_apk_url=${SUKISU_NOVA_APK_URL}"
+            echo "sukisu_tag=${TAG}"
+            echo "sukisu_apk_url=${APK_URL}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-${{ steps.resolve_versions.outputs.active_base }}-${{ steps.resolve_versions.outputs.active_tag }}-${{ github.run_id }}
+          key: ccache-gki-5.15-sukisu-nova-kpm-${{ steps.resolve_sukisu.outputs.sukisu_tag }}-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-${{ steps.resolve_versions.outputs.active_base }}-${{ steps.resolve_versions.outputs.active_tag }}-
-            ccache-gki-5.15-${{ steps.resolve_versions.outputs.active_base }}-
+            ccache-gki-5.15-sukisu-nova-kpm-${{ steps.resolve_sukisu.outputs.sukisu_tag }}-
+            ccache-gki-5.15-sukisu-nova-kpm-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
@@ -147,22 +89,19 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Selected Kernel Driver Base
+      - name: Inject SukiSU-Nova Kernel Driver Base
         env:
-          ACTIVE_REPO: ${{ steps.resolve_versions.outputs.active_repo }}
-          ACTIVE_TAG: ${{ steps.resolve_versions.outputs.active_tag }}
-          ACTIVE_LABEL: ${{ steps.resolve_versions.outputs.active_label }}
+          SUKISU_TAG: ${{ steps.resolve_sukisu.outputs.sukisu_tag }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu /tmp/ksu_repo
 
-          if curl -fLSs "https://raw.githubusercontent.com/${ACTIVE_REPO}/${ACTIVE_TAG}/kernel/setup.sh" | bash -s "${ACTIVE_TAG}"; then
-            echo "Setup script aplicado para ${ACTIVE_LABEL} (${ACTIVE_TAG})."
+          if curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/${SUKISU_TAG}/kernel/setup.sh" | bash -s "${SUKISU_TAG}"; then
+            echo "Setup script aplicado para SukiSU-Nova (${SUKISU_TAG})."
           else
-            echo "Aplicando clone direto de https://github.com/${ACTIVE_REPO}.git (${ACTIVE_TAG})..."
-            git clone --depth=1 --single-branch --branch "${ACTIVE_TAG}" "https://github.com/${ACTIVE_REPO}.git" /tmp/ksu_repo || \
-            git clone --depth=1 --single-branch "https://github.com/${ACTIVE_REPO}.git" /tmp/ksu_repo
+            git clone --depth=1 --single-branch --branch "${SUKISU_TAG}" "https://github.com/SukiSU-Nova/SukiSU-Nova.git" /tmp/ksu_repo || \
+            git clone --depth=1 --single-branch "https://github.com/SukiSU-Nova/SukiSU-Nova.git" /tmp/ksu_repo
 
             if [ -d "/tmp/ksu_repo/kernel" ]; then
               mkdir -p drivers/kernelsu
@@ -221,12 +160,12 @@ jobs:
           done
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro critico: Falha ao injetar ${ACTIVE_LABEL} (${ACTIVE_TAG})."
+            echo "Erro critico: Falha ao injetar SukiSU-Nova (${SUKISU_TAG})."
             exit 1
           fi
-          echo "${ACTIVE_LABEL} (${ACTIVE_TAG}) injetado com sucesso!"
+          echo "SukiSU-Nova (${SUKISU_TAG}) injetado com sucesso!"
 
-      - name: Gerar Fragmento zchip_optimize.fragment
+      - name: Generate zchip_optimize.fragment (with CONFIG_KPM=y)
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
@@ -234,6 +173,8 @@ jobs:
           cat << 'EOF' > "$FRAG"
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
+
+          CONFIG_KPM=y
 
           CONFIG_MSM_KGSL=y
           CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
@@ -315,18 +256,48 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack & Download Latest Stable 3 APKs
+      - name: Apply patch_linux on Compiled Image, Package & Download SukiSU-Nova APK
         env:
-          ACTIVE_LABEL: ${{ steps.resolve_versions.outputs.active_label }}
-          KSU_OFFICIAL_TAG: ${{ steps.resolve_versions.outputs.ksu_official_tag }}
-          KSU_NEXT_TAG: ${{ steps.resolve_versions.outputs.ksu_next_tag }}
-          SUKISU_NOVA_TAG: ${{ steps.resolve_versions.outputs.sukisu_nova_tag }}
-          KSU_OFFICIAL_APK_URL: ${{ steps.resolve_versions.outputs.ksu_official_apk_url }}
-          KSU_NEXT_APK_URL: ${{ steps.resolve_versions.outputs.ksu_next_apk_url }}
-          SUKISU_NOVA_APK_URL: ${{ steps.resolve_versions.outputs.sukisu_nova_apk_url }}
+          SUKISU_TAG: ${{ steps.resolve_sukisu.outputs.sukisu_tag }}
+          SUKISU_APK_URL: ${{ steps.resolve_sukisu.outputs.sukisu_apk_url }}
         run: |
           cd "$GITHUB_WORKSPACE"
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
+
+          if [ ! -f "$KERNEL_IMG" ]; then
+            echo "Erro critico: Image compilado nao encontrado em $KERNEL_IMG"
+            exit 1
+          fi
+
+          curl -fLSs -o ./patch_linux "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux"
+          chmod +x ./patch_linux
+          file ./patch_linux || true
+
+          cp "$KERNEL_IMG" ./Image.orig
+          APPLIED=0
+
+          if ./patch_linux "$KERNEL_IMG"; then
+            APPLIED=1
+          elif ./patch_linux -i "$KERNEL_IMG" -o ./Image.patched; then
+            [ -f "./Image.patched" ] && mv ./Image.patched "$KERNEL_IMG"
+            APPLIED=1
+          fi
+
+          if [ -f "./oImage" ]; then
+            mv ./oImage "$KERNEL_IMG"
+            APPLIED=1
+          elif [ -f "gki_kernel/out/android13-5.15/dist/oImage" ]; then
+            mv "gki_kernel/out/android13-5.15/dist/oImage" "$KERNEL_IMG"
+            APPLIED=1
+          fi
+
+          if [ "$APPLIED" -eq 1 ] && [ -s "$KERNEL_IMG" ]; then
+            echo "patch_linux aplicado sobre o Image compilado antes do empacotamento."
+          else
+            echo "Aviso: patch_linux nao aplicou alteracao ou retornou erro; restaurando Image original."
+            cp ./Image.orig "$KERNEL_IMG"
+          fi
+          rm -f ./Image.orig ./Image.patched ./patch_linux
 
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
@@ -337,7 +308,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + ${ACTIVE_LABEL})
+          kernel.string=Zeus Kernel v3.0 (Full LTO + SukiSU-Nova + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -404,47 +375,31 @@ jobs:
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          download_apk_if_present() {
-            local url="$1"
-            local tag="$2"
-            local out_name="$3"
-
-            if [ -n "$url" ] && [ "$url" != "null" ]; then
-              curl -fL -o "$out_name" "$url" && echo "Baixado ${out_name} (estavel ${tag})" || echo "Aviso: Falha ao baixar ${out_name}"
-            else
-              echo "Aviso: Nenhum APK encontrado na release estavel ${tag} para ${out_name}."
-            fi
-          }
-
-          download_apk_if_present "$KSU_OFFICIAL_APK_URL" "$KSU_OFFICIAL_TAG" "KernelSU-Official-Manager.apk"
-          download_apk_if_present "$KSU_NEXT_APK_URL" "$KSU_NEXT_TAG" "KernelSU-Next-Manager.apk"
-          download_apk_if_present "$SUKISU_NOVA_APK_URL" "$SUKISU_NOVA_TAG" "SukiSU-Nova-Manager.apk"
+          if [ -n "$SUKISU_APK_URL" ] && [ "$SUKISU_APK_URL" != "null" ]; then
+            curl -fL -o "SukiSU-Nova-Manager.apk" "$SUKISU_APK_URL" && echo "Baixado SukiSU-Nova-Manager.apk (${SUKISU_TAG})"
+          else
+            echo "Aviso: Nenhum APK encontrado na release estavel ${SUKISU_TAG} do SukiSU-Nova."
+          fi
 
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTIVE_LABEL: ${{ steps.resolve_versions.outputs.active_label }}
-          ACTIVE_TAG: ${{ steps.resolve_versions.outputs.active_tag }}
-          KSU_OFFICIAL_TAG: ${{ steps.resolve_versions.outputs.ksu_official_tag }}
-          KSU_NEXT_TAG: ${{ steps.resolve_versions.outputs.ksu_next_tag }}
-          SUKISU_NOVA_TAG: ${{ steps.resolve_versions.outputs.sukisu_nova_tag }}
+          SUKISU_TAG: ${{ steps.resolve_sukisu.outputs.sukisu_tag }}
         run: |
           cd "$GITHUB_WORKSPACE"
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ${ACTIVE_LABEL} ${ACTIVE_TAG})"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - SukiSU-Nova ${SUKISU_TAG} + KPM)"
           FILES="Zeus-Kernel-Anykernel.zip"
 
           if [ -f "Zeus-Kernel-boot.img" ]; then
             FILES="$FILES Zeus-Kernel-boot.img"
           fi
 
-          for apk in KernelSU-Official-Manager.apk KernelSU-Next-Manager.apk SukiSU-Nova-Manager.apk; do
-            if [ -f "$apk" ]; then
-              FILES="$FILES $apk"
-            fi
-          done
+          if [ -f "SukiSU-Nova-Manager.apk" ]; then
+            FILES="$FILES SukiSU-Nova-Manager.apk"
+          fi
 
-          NOTES="Zeus Kernel 5.15 GKI (Full LTO) com base estavel ${ACTIVE_LABEL} (${ACTIVE_TAG}) e WireGuard. APKs estaveis anexados: KernelSU (${KSU_OFFICIAL_TAG}), KernelSU-Next (${KSU_NEXT_TAG}) e SukiSU-Nova (${SUKISU_NOVA_TAG})."
+          NOTES="Zeus Kernel 5.15 GKI (Full LTO) com base estavel SukiSU-Nova (${SUKISU_TAG}), CONFIG_KPM=y e WireGuard (sem SUSFS). APK estavel anexado: SukiSU-Nova (${SUKISU_TAG})."
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
