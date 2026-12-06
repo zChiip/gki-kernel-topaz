@@ -94,13 +94,41 @@ jobs:
           rm -rf /tmp/sukisu_repo
 
           if [ -d "drivers/kernelsu" ]; then
-            APP_PROF=$(find drivers/kernelsu -name "app_profile.h" | head -n 1)
-            echo "Localizado app_profile.h: ${APP_PROF:-NAO ENCONTRADO}"
-            if [ -n "$APP_PROF" ] && [ -f "drivers/kernelsu/policy/allowlist.h" ]; then
-              REL_PATH=$(python3 -c "import os; print(os.path.relpath('$APP_PROF', 'drivers/kernelsu/policy').replace(os.sep, '/'))")
-              sed -i "s|#include \"uapi/app_profile.h\"|#include \"${REL_PATH}\"|" drivers/kernelsu/policy/allowlist.h
-              echo "allowlist.h atualizado para: #include \"${REL_PATH}\""
-            fi
+            python3 - << 'PYEOF'
+import os, re
+
+base = "drivers/kernelsu"
+uapi_dir = None
+for root, dirs, files in os.walk(base):
+    if os.path.basename(root) == "uapi" and "app_profile.h" in files:
+        uapi_dir = root
+        break
+
+print("Pasta uapi encontrada:", uapi_dir)
+if uapi_dir:
+    patched = 0
+    for root, dirs, files in os.walk(base):
+        for fn in files:
+            if fn.endswith((".c", ".h")):
+                fp = os.path.join(root, fn)
+                with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+
+                def repl(match):
+                    inc_subpath = match.group(1)
+                    target = os.path.join(uapi_dir, inc_subpath)
+                    if os.path.exists(target):
+                        rel = os.path.relpath(target, root).replace(os.sep, "/")
+                        return f'#include "{rel}"'
+                    return match.group(0)
+
+                new_content = re.sub(r'#include\s+"uapi/([^"]+)"', repl, content)
+                if new_content != content:
+                    with open(fp, "w", encoding="utf-8") as f:
+                        f.write(new_content)
+                    patched += 1
+    print(f"Arquivos ajustados com caminho relativo de uapi: {patched}")
+PYEOF
 
             if [ -f "drivers/kernelsu/Kconfig" ]; then
               grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
