@@ -127,8 +127,10 @@ jobs:
           if not re.search(pattern, code):
               raise RuntimeError("Padrao return check_v2_signature nao encontrado em apk_sign.c")
 
-          joined_extra = " ||\n\t       ".join(extra_checks)
-          new_code, _ = re.subn(pattern, rf'\1 ||\n\t       {joined_extra}\2', code, count=1)
+          joined_extra = " ||
+	       ".join(extra_checks)
+          new_code, _ = re.subn(pattern, rf' ||
+	       {joined_extra}', code, count=1)
 
           with open(apk_sign_path, "w") as f:
               f.write(new_code)
@@ -185,7 +187,6 @@ jobs:
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
-
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
@@ -216,25 +217,26 @@ jobs:
 
       - name: Patch Kernel Image for KPM
         run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
+          cd gki_kernel/out/android13-5.15/dist
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
-          if [ -f "oImage" ]; then
-            rm -f Image
-            mv oImage Image
-            echo "KPM patch_linux aplicado com sucesso na Image!"
-          else
-            echo "Erro critico: oImage nao foi gerado pelo patch_linux."
+          if [ ! -f "oImage" ]; then
+            echo "Erro critico: patch_linux falhou ao gerar oImage."
             exit 1
           fi
+          rm -f Image
+          mv oImage Image
+          echo "Patch KPM aplicado com sucesso na Image!"
 
-      - name: Package AnyKernel3 Stock Repack and Download ReSukiSU APK
+      - name: Package AnyKernel3, Stock Repack and Download ReSukiSU APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
+
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
+
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -279,14 +281,17 @@ jobs:
           cd ..
 
           if [ -f "boot.zip" ]; then
+            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
+
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
               MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
               curl -fL -o magisk.apk "$MAGISK_URL"
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
+
               ROOT_DIR="$(pwd)"
               mkdir -p boot_repack && cd boot_repack
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
@@ -294,7 +299,9 @@ jobs:
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
+
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
+              echo "Zeus-Kernel-boot.img gerado com sucesso!"
             fi
           fi
 
@@ -308,14 +315,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-resukisu-run-${{ github.run_number }}"
+          TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ReSukiSU Multi-Manager + KPM)"
           FILES="Zeus-Kernel-Anykernel.zip"
-          [ -f "Zeus-Kernel-boot.img" ] && FILES="$FILES Zeus-Kernel-boot.img"
-          [ -f "ReSukiSU-Manager.apk" ] && FILES="$FILES ReSukiSU-Manager.apk"
+
+          if [ -f "Zeus-Kernel-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-boot.img"
+          fi
+
+          if [ -f "ReSukiSU-Manager.apk" ]; then
+            FILES="$FILES ReSukiSU-Manager.apk"
+          fi
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU Multi-Manager (KernelSU Oficial, ReSukiSU, SukiSU-Nova, RKSU, MKSU e assinaturas KernelSU-Next), KPM integrado e WireGuard para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU Multi-Manager (KernelSU Oficial, ReSukiSU, SukiSU, RKSU, MKSU e KernelSU-Next), KPM ativado e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
