@@ -72,9 +72,9 @@ jobs:
           fi
           echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
 
-          echo "aW1wb3J0IHN5cywgc3RydWN0LCBoYXNobGliLCB1cmxsaWIucmVxdWVzdCwganNvbiwgcmUKCmFwa19zaWduX3BhdGggPSBzeXMuYXJndlsxXQphcGlfdXJsID0gImh0dHBzOi8vYXBpLmdpdGh1Yi5jb20vcmVwb3MvS2VybmVsU1UtTmV4dC9LZXJuZWxTVS1OZXh0L3JlbGVhc2VzL2xhdGVzdCIKcmVxID0gdXJsbGliLnJlcXVlc3QuUmVxdWVzdChhcGlfdXJsLCBoZWFkZXJzPXsiVXNlci1BZ2VudCI6ICJNb3ppbGxhLzUuMCJ9KQp3aXRoIHVybGxpYi5yZXF1ZXN0LnVybG9wZW4ocmVxKSBhcyByZXNwOgogICAgZGF0YSA9IGpzb24ubG9hZHMocmVzcC5yZWFkKCkuZGVjb2RlKCkpCgphcGtfYXNzZXRzID0gW2EgZm9yIGEgaW4gZGF0YS5nZXQoImFzc2V0cyIsIFtdKSBpZiBhWyJuYW1lIl0uZW5kc3dpdGgoIi5hcGsiKV0KaWYgbm90IGFwa19hc3NldHM6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoIk5lbmh1bSBBUEsgZW5jb250cmFkbyBuYSByZWxlYXNlIG1haXMgcmVjZW50ZSBkZSBLZXJuZWxTVS1OZXh0IikKCmRlZiBleHRyYWN0X3YyX3NpZyhhcGtfdXJsKToKICAgIHByaW50KGYiQmFpeGFuZG8gQVBLOiB7YXBrX3VybH0iKQogICAgYXBrX2RhdGEgPSB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHVybGxpYi5yZXF1ZXN0LlJlcXVlc3QoYXBrX3VybCwgaGVhZGVycz17IlVzZXItQWdlbnQiOiAiTW96aWxsYS81LjAifSkpLnJlYWQoKQogICAgZW9jZF9vZmZzZXQgPSBhcGtfZGF0YS5yZmluZChiIlx4NTBceDRiXHgwNVx4MDYiKQogICAgY2Rfb2Zmc2V0ID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIGFwa19kYXRhLCBlb2NkX29mZnNldCArIDE2KVswXQogICAgaWYgYXBrX2RhdGFbY2Rfb2Zmc2V0IC0gMTYgOiBjZF9vZmZzZXRdICE9IGIiQVBLIFNpZyBCbG9jayA0MiI6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCJBUEsgU2lnIEJsb2NrIDQyIG5hbyBlbmNvbnRyYWRvIikKICAgIGJsb2NrX3NpemUgPSBzdHJ1Y3QudW5wYWNrX2Zyb20oIjxRIiwgYXBrX2RhdGEsIGNkX29mZnNldCAtIDI0KVswXQogICAgYmxvY2tfc3RhcnQgPSBjZF9vZmZzZXQgLSA4IC0gYmxvY2tfc2l6ZQogICAgcG9zID0gYmxvY2tfc3RhcnQgKyA4CiAgICBlbmRfcGFpcnMgPSBjZF9vZmZzZXQgLSAyNAogICAgd2hpbGUgcG9zIDwgZW5kX3BhaXJzOgogICAgICAgIHBhaXJfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8USIsIGFwa19kYXRhLCBwb3MpWzBdCiAgICAgICAgcGFpcl9pZCA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBhcGtfZGF0YSwgcG9zICsgOClbMF0KICAgICAgICBpZiBwYWlyX2lkID09IDB4NzEwOTg3MWE6CiAgICAgICAgICAgIHYyX2Jsb2NrID0gYXBrX2RhdGFbcG9zICsgMTIgOiBwb3MgKyA4ICsgcGFpcl9sZW5dCiAgICAgICAgICAgIHNpZ25lZF9kYXRhX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCB2Ml9ibG9jaywgOClbMF0KICAgICAgICAgICAgc2lnbmVkX2RhdGEgPSB2Ml9ibG9ja1sxMiA6IDEyICsgc2lnbmVkX2RhdGFfbGVuXQogICAgICAgICAgICBkaWdlc3RzX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBzaWduZWRfZGF0YSwgMClbMF0KICAgICAgICAgICAgY2VydHNfb2Zmc2V0ID0gNCArIGRpZ2VzdHNfbGVuCiAgICAgICAgICAgIGZpcnN0X2NlcnRfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIHNpZ25lZF9kYXRhLCBjZXJ0c19vZmZzZXQgKyA0KVswXQogICAgICAgICAgICBmaXJzdF9jZXJ0ID0gc2lnbmVkX2RhdGFbY2VydHNfb2Zmc2V0ICsgOCA6IGNlcnRzX29mZnNldCArIDggKyBmaXJzdF9jZXJ0X2xlbl0KICAgICAgICAgICAgcmV0dXJuIGZpcnN0X2NlcnRfbGVuLCBoYXNobGliLnNoYTI1NihmaXJzdF9jZXJ0KS5oZXhkaWdlc3QoKQogICAgICAgIHBvcyArPSA4ICsgcGFpcl9sZW4KICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiQmxvY28gdjIgbmFvIGVuY29udHJhZG8iKQoKc2VlbiA9IHNldCgpCmtzdW5fc2lncyA9IFtdCmZvciBhc3NldCBpbiBhcGtfYXNzZXRzOgogICAgc2l6ZSwgc2hhMjU2X2hleCA9IGV4dHJhY3RfdjJfc2lnKGFzc2V0WyJicm93c2VyX2Rvd25sb2FkX3VybCJdKQogICAgaWYgKHNpemUsIHNoYTI1Nl9oZXgpIG5vdCBpbiBzZWVuOgogICAgICAgIHNlZW4uYWRkKChzaXplLCBzaGEyNTZfaGV4KSkKICAgICAgICBwcmludChmIltLU1VfTkVYVCAtIHthc3NldFsnbmFtZSddfV0gU2l6ZTogMHh7c2l6ZTp4fSB8IFNIQTI1Njoge3NoYTI1Nl9oZXh9IikKICAgICAgICBrc3VuX3NpZ3MuYXBwZW5kKChzaXplLCBzaGEyNTZfaGV4KSkKCndpdGggb3BlbihhcGtfc2lnbl9wYXRoLCAiciIpIGFzIGY6CiAgICBjb2RlID0gZi5yZWFkKCkKCiMgQ2FzbyAxOiBTdHJ1Y3QgYXJyYXkgY29tIGNhbXBvcyBkZSB0YW1hbmhvIGUgaGFzaAptX3N0cnVjdCA9IHJlLnNlYXJjaChyJyhzdHJ1Y3RccytcdytccytcdytccypcW1xzKlxdXHMqPVxzKlx7KSguKj8pKFx9OyknLCBjb2RlLCByZS5ET1RBTEwpCmlmIG1fc3RydWN0IGFuZCAoImhhc2giIGluIG1fc3RydWN0Lmdyb3VwKDIpIG9yICJzaGEyNTYiIGluIG1fc3RydWN0Lmdyb3VwKDIpIG9yIHJlLnNlYXJjaChyJ1swLTlhLWZBLUZdezY0fScsIG1fc3RydWN0Lmdyb3VwKDIpKSk6CiAgICBib2R5ID0gbV9zdHJ1Y3QuZ3JvdXAoMikKICAgIGFkZGl0aW9ucyA9IFtdCiAgICBpZiAiLnNpemUiIGluIGJvZHkgYW5kICIuaGFzaCIgaW4gYm9keToKICAgICAgICBmb3Igc2l6ZSwgc2hhMjU2X2hleCBpbiBrc3VuX3NpZ3M6CiAgICAgICAgICAgIGFkZGl0aW9ucy5hcHBlbmQoZidcblx0e3sgLnNpemUgPSAweHtzaXplOnh9LCAuaGFzaCA9ICJ7c2hhMjU2X2hleH0iIH19LCcpCiAgICBlbHNlOgogICAgICAgIGZvciBzaXplLCBzaGEyNTZfaGV4IGluIGtzdW5fc2lnczoKICAgICAgICAgICAgYWRkaXRpb25zLmFwcGVuZChmJ1xuXHR7eyAweHtzaXplOnh9LCAie3NoYTI1Nl9oZXh9IiB9fSwnKQogICAgbmV3X2NvZGUgPSBjb2RlWzptX3N0cnVjdC5zdGFydCgzKV0gKyAiIi5qb2luKGFkZGl0aW9ucykgKyAiXG4iICsgY29kZVttX3N0cnVjdC5zdGFydCgzKTpdCiAgICB3aXRoIG9wZW4oYXBrX3NpZ25fcGF0aCwgInciKSBhcyBmOgogICAgICAgIGYud3JpdGUobmV3X2NvZGUpCiAgICBwcmludCgiU3VjZXNzbzogQXNzaW5hdHVyYXMgaW5qZXRhZGFzIG5hIHN0cnVjdCBhcnJheSBkZSBhcGtfc2lnbi5jISIpCiAgICBzeXMuZXhpdCgwKQoKIyBDYXNvIDI6IEZ1bmNhbyBpc19tYW5hZ2VyX2FwayAvIGNoZWNrX3YyX3NpZ25hdHVyZSBjb20gY2hhbWFkYXMgZGlyZXRhcyAoMyBhcmdzKQptX2Z1bmMgPSByZS5zZWFyY2gocicoYm9vbFxzK2lzX21hbmFnZXJfYXBrXHMqXChbXildKlwpXHMqXHspKC4qPykoXG5cfSknLCBjb2RlLCByZS5ET1RBTEwpCmlmIG1fZnVuYzoKICAgIGZ1bmNfYm9keSA9IG1fZnVuYy5ncm91cCgyKQogICAgbV9jYWxsID0gcmUuc2VhcmNoKHInY2hlY2tfdjJfc2lnbmF0dXJlXHMqXCgoW147XSspXCknLCBmdW5jX2JvZHkpCiAgICBpZiBtX2NhbGw6CiAgICAgICAgYXJncyA9IFthLnN0cmlwKCkgZm9yIGEgaW4gbV9jYWxsLmdyb3VwKDEpLnNwbGl0KCIsIildCiAgICAgICAgaWYgbGVuKGFyZ3MpID09IDM6CiAgICAgICAgICAgIGNoZWNrcyA9IFtmJ2NoZWNrX3YyX3NpZ25hdHVyZSh7YXJnc1swXX0sIDB4e3M6eH0sICJ7aH0iKScgZm9yIHMsIGggaW4ga3N1bl9zaWdzXQogICAgICAgICAgICBqb2luZWQgPSAiIHx8ICIuam9pbihjaGVja3MpCiAgICAgICAgICAgIG5ld19mdW5jID0gcmUuc3ViKHInKHJldHVyblxzK2NoZWNrX3YyX3NpZ25hdHVyZVxzKlwoW147XSspKFxzKjspJywgcmYnXDEgfHwge2pvaW5lZH1cMicsIGZ1bmNfYm9keSwgY291bnQ9MSkKICAgICAgICAgICAgbmV3X2NvZGUgPSBjb2RlWzptX2Z1bmMuc3RhcnQoMildICsgbmV3X2Z1bmMgKyBjb2RlW21fZnVuYy5lbmQoMik6XQogICAgICAgICAgICB3aXRoIG9wZW4oYXBrX3NpZ25fcGF0aCwgInciKSBhcyBmOgogICAgICAgICAgICAgICAgZi53cml0ZShuZXdfY29kZSkKICAgICAgICAgICAgcHJpbnQoIlN1Y2Vzc286IENoYW1hZGFzIGNoZWNrX3YyX3NpZ25hdHVyZSAoMyBhcmdzKSBpbmpldGFkYXMhIikKICAgICAgICAgICAgc3lzLmV4aXQoMCkKCiMgQ2FzbyAzOiBJbXByaW1lIHRvZG8gbyBhcGtfc2lnbi5jIG5vIGxvZyBwYXJhIGluc3BlY2FvIGV4YXRhIHNlIG5hbyBiYXRlcgpwcmludCgiPT09IENPTlRFVURPIENPTVBMRVRPIERFIGFwa19zaWduLmMgPT09IikKcHJpbnQoY29kZSkKcmFpc2UgUnVudGltZUVycm9yKCJGb3JtYXRvIGRlIGFwa19zaWduLmMgbmFvIHJlY29uaGVjaWRvIC0gdmVqYSBkdW1wIGFjaW1hIikK" | base64 -d | python3 - "$APK_SIGN_FILE"
+          echo "aW1wb3J0IHN5cywgc3RydWN0LCBoYXNobGliLCB1cmxsaWIucmVxdWVzdCwganNvbiwgcmUKCmFwa19zaWduX3BhdGggPSBzeXMuYXJndlsxXQphcGlfdXJsID0gImh0dHBzOi8vYXBpLmdpdGh1Yi5jb20vcmVwb3MvS2VybmVsU1UtTmV4dC9LZXJuZWxTVS1OZXh0L3JlbGVhc2VzL2xhdGVzdCIKcmVxID0gdXJsbGliLnJlcXVlc3QuUmVxdWVzdChhcGlfdXJsLCBoZWFkZXJzPXsiVXNlci1BZ2VudCI6ICJNb3ppbGxhLzUuMCJ9KQp3aXRoIHVybGxpYi5yZXF1ZXN0LnVybG9wZW4ocmVxKSBhcyByZXNwOgogICAgZGF0YSA9IGpzb24ubG9hZHMocmVzcC5yZWFkKCkuZGVjb2RlKCkpCgphcGtfYXNzZXRzID0gW2EgZm9yIGEgaW4gZGF0YS5nZXQoImFzc2V0cyIsIFtdKSBpZiBhWyJuYW1lIl0uZW5kc3dpdGgoIi5hcGsiKV0KaWYgbm90IGFwa19hc3NldHM6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoIk5lbmh1bSBBUEsgZW5jb250cmFkbyBuYSByZWxlYXNlIG1haXMgcmVjZW50ZSBkZSBLZXJuZWxTVS1OZXh0IikKCmRlZiBleHRyYWN0X3YyX3NpZyhhcGtfdXJsKToKICAgIHByaW50KGYiQmFpeGFuZG8gQVBLOiB7YXBrX3VybH0iKQogICAgYXBrX2RhdGEgPSB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHVybGxpYi5yZXF1ZXN0LlJlcXVlc3QoYXBrX3VybCwgaGVhZGVycz17IlVzZXItQWdlbnQiOiAiTW96aWxsYS81LjAifSkpLnJlYWQoKQogICAgZW9jZF9vZmZzZXQgPSBhcGtfZGF0YS5yZmluZChiIlx4NTBceDRiXHgwNVx4MDYiKQogICAgY2Rfb2Zmc2V0ID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIGFwa19kYXRhLCBlb2NkX29mZnNldCArIDE2KVswXQogICAgaWYgYXBrX2RhdGFbY2Rfb2Zmc2V0IC0gMTYgOiBjZF9vZmZzZXRdICE9IGIiQVBLIFNpZyBCbG9jayA0MiI6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCJBUEsgU2lnIEJsb2NrIDQyIG5hbyBlbmNvbnRyYWRvIikKICAgIGJsb2NrX3NpemUgPSBzdHJ1Y3QudW5wYWNrX2Zyb20oIjxRIiwgYXBrX2RhdGEsIGNkX29mZnNldCAtIDI0KVswXQogICAgYmxvY2tfc3RhcnQgPSBjZF9vZmZzZXQgLSA4IC0gYmxvY2tfc2l6ZQogICAgcG9zID0gYmxvY2tfc3RhcnQgKyA4CiAgICBlbmRfcGFpcnMgPSBjZF9vZmZzZXQgLSAyNAogICAgd2hpbGUgcG9zIDwgZW5kX3BhaXJzOgogICAgICAgIHBhaXJfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8USIsIGFwa19kYXRhLCBwb3MpWzBdCiAgICAgICAgcGFpcl9pZCA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBhcGtfZGF0YSwgcG9zICsgOClbMF0KICAgICAgICBpZiBwYWlyX2lkID09IDB4NzEwOTg3MWE6CiAgICAgICAgICAgIHYyX2Jsb2NrID0gYXBrX2RhdGFbcG9zICsgMTIgOiBwb3MgKyA4ICsgcGFpcl9sZW5dCiAgICAgICAgICAgIHNpZ25lZF9kYXRhX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCB2Ml9ibG9jaywgOClbMF0KICAgICAgICAgICAgc2lnbmVkX2RhdGEgPSB2Ml9ibG9ja1sxMiA6IDEyICsgc2lnbmVkX2RhdGFfbGVuXQogICAgICAgICAgICBkaWdlc3RzX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBzaWduZWRfZGF0YSwgMClbMF0KICAgICAgICAgICAgY2VydHNfb2Zmc2V0ID0gNCArIGRpZ2VzdHNfbGVuCiAgICAgICAgICAgIGZpcnN0X2NlcnRfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIHNpZ25lZF9kYXRhLCBjZXJ0c19vZmZzZXQgKyA0KVswXQogICAgICAgICAgICBmaXJzdF9jZXJ0ID0gc2lnbmVkX2RhdGFbY2VydHNfb2Zmc2V0ICsgOCA6IGNlcnRzX29mZnNldCArIDggKyBmaXJzdF9jZXJ0X2xlbl0KICAgICAgICAgICAgcmV0dXJuIGZpcnN0X2NlcnRfbGVuLCBoYXNobGliLnNoYTI1NihmaXJzdF9jZXJ0KS5oZXhkaWdlc3QoKQogICAgICAgIHBvcyArPSA4ICsgcGFpcl9sZW4KICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiQmxvY28gdjIgbmFvIGVuY29udHJhZG8iKQoKc2VlbiA9IHNldCgpCnNpZ3MgPSBbXQpmb3IgYXNzZXQgaW4gYXBrX2Fzc2V0czoKICAgIHNpemUsIHNoYTI1Nl9oZXggPSBleHRyYWN0X3YyX3NpZyhhc3NldFsiYnJvd3Nlcl9kb3dubG9hZF91cmwiXSkKICAgIGlmIChzaXplLCBzaGEyNTZfaGV4KSBub3QgaW4gc2VlbjoKICAgICAgICBzZWVuLmFkZCgoc2l6ZSwgc2hhMjU2X2hleCkpCiAgICAgICAgcHJpbnQoZiJbS1NVX05FWFQgLSB7YXNzZXRbJ25hbWUnXX1dIFNpemU6IDB4e3NpemU6eH0gfCBTSEEyNTY6IHtzaGEyNTZfaGV4fSIpCiAgICAgICAgc2lncy5hcHBlbmQoKHNpemUsIHNoYTI1Nl9oZXgpKQoKd2l0aCBvcGVuKGFwa19zaWduX3BhdGgsICJyIikgYXMgZjoKICAgIGNvZGUgPSBmLnJlYWQoKQoKZm5fbWF0Y2ggPSByZS5zZWFyY2goCiAgICByJyg/OnN0YXRpY1xzKyk/Ym9vbFxzK2NoZWNrX3YyX3NpZ25hdHVyZVxzKlwoXHMqY2hhclxzKlwqXHMqXHcrXHMqLFxzKnU4XHMqXCpccypcdytccypcKVxzKlx7JywKICAgIGNvZGUKKQppZiBub3QgZm5fbWF0Y2g6CiAgICBwcmludCgiPT09IERVTVAgREUgYXBrX3NpZ24uYyAobGluaGFzIDEtMzAwKSA9PT0iKQogICAgZm9yIGksIGxpbmUgaW4gZW51bWVyYXRlKGNvZGUuc3BsaXRsaW5lcygpWzozMDBdLCAxKToKICAgICAgICBwcmludChmIntpfToge2xpbmV9IikKICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiRGVmaW5pY2FvIGRlIGNoZWNrX3YyX3NpZ25hdHVyZShjaGFyICosIHU4ICopIG5hbyBlbmNvbnRyYWRhIikKCnVwcGVyX2NvZGUgPSBjb2RlWzpmbl9tYXRjaC5zdGFydCgpXQphcnJfbWF0Y2ggPSByZS5zZWFyY2gocicoPVxzKlx7XHMqXG4oPzpbXjtdKlxuKSo/XH1ccyo7KScsIHVwcGVyX2NvZGUpCmlmIGFycl9tYXRjaDoKICAgIGJsb2NrID0gYXJyX21hdGNoLmdyb3VwKDEpCiAgICBpZiByZS5zZWFyY2gocicweFswLTlhLWZBLUZdKycsIGJsb2NrKToKICAgICAgICBlbnRyaWVzID0gIiIKICAgICAgICBmb3Igc3osIGggaW4gc2lnczoKICAgICAgICAgICAgaWYgJyInIGluIGJsb2NrOgogICAgICAgICAgICAgICAgZW50cmllcyArPSBmJ1xuXHR7eyAweHtzejp4fSwgIntofSIgfX0sJwogICAgICAgICAgICBlbHNlOgogICAgICAgICAgICAgICAgYnl0ZXNfc3RyID0gIiwgIi5qb2luKGYiMHh7aFtpOmkrMl19IiBmb3IgaSBpbiByYW5nZSgwLCA2NCwgMikpCiAgICAgICAgICAgICAgICBlbnRyaWVzICs9IGYnXG5cdHt7IDB4e3N6Onh9LCB7eyB7Ynl0ZXNfc3RyfSB9fSB9fSwnCiAgICAgICAgbmV3X2Jsb2NrID0gcmUuc3ViKHInKD1ccypceyknLCByJ1wxJyArIGVudHJpZXMsIGJsb2NrLCBjb3VudD0xKQogICAgICAgIGNvZGUgPSBjb2RlWzphcnJfbWF0Y2guc3RhcnQoMSldICsgbmV3X2Jsb2NrICsgY29kZVthcnJfbWF0Y2guZW5kKDEpOl0KICAgICAgICB3aXRoIG9wZW4oYXBrX3NpZ25fcGF0aCwgInciKSBhcyBmOgogICAgICAgICAgICBmLndyaXRlKGNvZGUpCiAgICAgICAgcHJpbnQoZiJTdWNlc3NvOiB7bGVuKHNpZ3MpfSBhc3NpbmF0dXJhcyBkbyBLZXJuZWxTVS1OZXh0IGluc2VyaWRhcyBubyBhcnJheSBkZSBhcGtfc2lnbi5jISIpCiAgICAgICAgc3lzLmV4aXQoMCkKCnByaW50KCI9PT0gRFVNUCBERSBhcGtfc2lnbi5jIChsaW5oYXMgMS0zMDApID09PSIpCmZvciBpLCBsaW5lIGluIGVudW1lcmF0ZShjb2RlLnNwbGl0bGluZXMoKVs6MzAwXSwgMSk6CiAgICBwcmludChmIntpfToge2xpbmV9IikKcmFpc2UgUnVudGltZUVycm9yKCJBcnJheSBzdXBlcmlvciBuYW8gaWRlbnRpZmljYWRvIC0gdmVqYSBkdW1wIGxpbmhhcyAxLTMwMCIpCg==" | base64 -d | python3 - "$APK_SIGN_FILE"
 
-      - name: Gerar Fragmento zchip_optimize.fragment
+      - name: Generate zchip_optimize.fragment
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
@@ -123,9 +123,10 @@ jobs:
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
+
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-      - name: Compile Optimized GKI Kernel Full LTO Mode
+      - name: Compile Optimized GKI Kernel Full LTO
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
@@ -153,18 +154,14 @@ jobs:
 
       - name: Patch Kernel Image for KPM
         run: |
-          cd gki_kernel/out/android13-5.15/dist
+          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
-          if [ -f "oImage" ]; then
-            rm -f Image
-            mv oImage Image
-            echo "Patch KPM aplicado com sucesso na Image!"
-          else
-            echo "Erro: patch_linux nao gerou oImage."
-            exit 1
-          fi
+          rm -f Image
+          mv oImage Image
+          rm -f patch_linux
+          echo "Patch KPM aplicado com sucesso no Image!"
 
       - name: Package AnyKernel3 Stock Repack and Download ReSukiSU APK
         run: |
@@ -172,11 +169,10 @@ jobs:
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
+
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
-
-          ### AnyKernel setup
           properties() { '
           kernel.string=Zeus Kernel v3.0 (Full LTO + ReSukiSU Multi-Manager + KPM)
           do.devicecheck=1
@@ -192,22 +188,17 @@ jobs:
           supported.versions=
           supported.patchlevels=
           supported.vendorpatchlevels=
-          '; } # end properties
-
+          '; }
           boot_attributes() {
           set_perm_recursive 0 0 755 644 $RAMDISK/*;
           set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
-          } # end attributes
-
+          }
           BLOCK=/dev/block/bootdevice/by-name/boot;
           IS_SLOT_DEVICE=0;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=auto;
-
           . tools/ak3-core.sh;
-
           split_boot;
-
           write_boot;
           EOF
 
@@ -245,7 +236,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
+          TAG_NAME="zeus-gki-5.15-resukisu-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 Build #${{ github.run_number }} - ReSukiSU Multi-Manager + KPM"
           FILES="Zeus-Kernel-Anykernel.zip"
           if [ -f "Zeus-Kernel-boot.img" ]; then
@@ -257,5 +248,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI Full LTO com ReSukiSU Multi-Manager, suporte KPM nativo e WireGuard para Redmi Note 12."
+            gh release create "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --target main --title "$TITLE" --notes "Zeus Kernel 5.15 GKI Full LTO com ReSukiSU Multi-Manager, KPM e WireGuard para Redmi Note 12 tapas/topaz."
           fi
