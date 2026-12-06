@@ -72,7 +72,56 @@ jobs:
           fi
           echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
 
-          python3 -c 'import sys, struct, hashlib, urllib.request, json, re; p = sys.argv[1]; data = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest", headers={"User-Agent": "Mozilla/5.0"})).read().decode()); apks = [a["browser_download_url"] for a in data.get("assets", []) if a["name"].endswith(".apk")]; assert apks, "No APK found"; seen, checks = set(), []; exec("""for u in apks:\n    b = urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})).read()\n    e = b.rfind(b"\\x50\\x4b\\x05\\x06")\n    c = struct.unpack_from("<I", b, e + 16)[0]\n    assert b[c-16:c] == b"APK Sig Block 42"\n    bs = struct.unpack_from("<Q", b, c - 24)[0]\n    pos = c - 8 - bs + 8\n    while pos < c - 24:\n        pl, pid = struct.unpack_from("<QI", b, pos)\n        if pid == 0x7109871a:\n            v2 = b[pos+12:pos+8+pl]\n            sdl = struct.unpack_from("<I", v2, 8)[0]\n            sd = v2[12:12+sdl]\n            dl = struct.unpack_from("<I", sd, 0)[0]\n            cl = struct.unpack_from("<I", sd, 4+dl+4)[0]\n            cert = sd[4+dl+8:4+dl+8+cl]\n            h = hashlib.sha256(cert).hexdigest()\n            if (cl, h) not in seen:\n                seen.add((cl, h))\n                print(f"[KSU_NEXT] Size: 0x{cl:x} | SHA256: {h}")\n                checks.append(f\x27check_v2_signature(path, 0x{cl:x}, "{h}")\x27)\n            break\n        pos += 8 + pl\n"""); code = open(p).read(); new_code, n = re.subn(r"(return\s+check_v2_signature\s*\([^;]+?)(\s*;)", lambda m: m.group(1) + " ||\n\t       " + " ||\n\t       ".join(checks) + m.group(2), code, count=1); assert n == 1, "Pattern not found in apk_sign.c"; open(p, "w").write(new_code); print(f"Injetadas {len(checks)} assinaturas do KernelSU-Next!")' "$APK_SIGN_FILE"
+          python3 -c '
+          import sys, struct, hashlib, urllib.request, json, re
+          apk_sign_path = sys.argv[1]
+          api_url = "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest"
+          req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+          data = json.loads(urllib.request.urlopen(req).read().decode())
+          apk_assets = [a for a in data.get("assets", []) if a["name"].endswith(".apk")]
+          def extract_v2_sig(apk_url):
+              apk_data = urllib.request.urlopen(urllib.request.Request(apk_url, headers={"User-Agent": "Mozilla/5.0"})).read()
+              eocd_offset = apk_data.rfind(b"PK")
+              cd_offset = struct.unpack_from("<I", apk_data, eocd_offset + 16)[0]
+              block_size = struct.unpack_from("<Q", apk_data, cd_offset - 24)[0]
+              block_start = cd_offset - 8 - block_size
+              pos = block_start + 8
+              end_pairs = cd_offset - 24
+              while pos < end_pairs:
+                  pair_len = struct.unpack_from("<Q", apk_data, pos)[0]
+                  pair_id = struct.unpack_from("<I", apk_data, pos + 8)[0]
+                  if pair_id == 0x7109871a:
+                      v2_block = apk_data[pos + 12 : pos + 8 + pair_len]
+                      signed_data_len = struct.unpack_from("<I", v2_block, 8)[0]
+                      signed_data = v2_block[12 : 12 + signed_data_len]
+                      digests_len = struct.unpack_from("<I", signed_data, 0)[0]
+                      certs_offset = 4 + digests_len
+                      first_cert_len = struct.unpack_from("<I", signed_data, certs_offset + 4)[0]
+                      first_cert = signed_data[certs_offset + 8 : certs_offset + 8 + first_cert_len]
+                      return first_cert_len, hashlib.sha256(first_cert).hexdigest()
+                  pos += 8 + pair_len
+              raise RuntimeError("Bloco v2 nao encontrado")
+          seen = set()
+          entries = []
+          for asset in apk_assets:
+              size, sha256_hex = extract_v2_sig(asset["browser_download_url"])
+              if (size, sha256_hex) not in seen:
+                  seen.add((size, sha256_hex))
+                  print(f"[KSU_NEXT - {asset["name"]}] Size: 0x{size:x} | SHA256: {sha256_hex}")
+                  entries.append(f"	{{ 0x{size:x}, "{sha256_hex}" }},")
+          with open(apk_sign_path, "r") as f:
+              code = f.read()
+          pattern = r"(expected_manager_signatures\[\]\s*=\s*\{)"
+          if not re.search(pattern, code):
+              raise RuntimeError("Array expected_manager_signatures nao encontrado em apk_sign.c")
+          injected = "
+".join(entries)
+          new_code, _ = re.subn(pattern, rf"
+{injected}", code, count=1)
+          with open(apk_sign_path, "w") as f:
+              f.write(new_code)
+          print(f"Injetadas {len(entries)} entradas no array expected_manager_signatures!")
+          ' "$APK_SIGN_FILE"
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -125,7 +174,7 @@ jobs:
           EOF
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-      - name: Compile Optimized GKI Kernel Full LTO
+      - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
@@ -157,17 +206,21 @@ jobs:
           curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
           chmod +x patch_linux
           ./patch_linux
-          rm -f Image
-          mv oImage Image
-          echo "KPM patch_linux aplicado com sucesso na Image!"
+          if [ -f "oImage" ]; then
+            rm -f Image
+            mv oImage Image
+            echo "KPM patch aplicado com sucesso na Image!"
+          else
+            echo "Erro critico: oImage nao foi gerado pelo patch_linux."
+            exit 1
+          fi
 
-      - name: Package AnyKernel3, Stock Repack and Download Manager APK
+      - name: Package AnyKernel3 Stock Repack and Download ReSukiSU APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
-
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -206,11 +259,9 @@ jobs:
 
           write_boot;
           EOF
-
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
-
           if [ -f "boot.zip" ]; then
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
@@ -230,7 +281,6 @@ jobs:
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
             fi
           fi
-
           RESUKISU_APK_URL=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$RESUKISU_APK_URL" ] && [ "$RESUKISU_APK_URL" != "null" ]; then
             curl -fL -o ReSukiSU-Manager.apk "$RESUKISU_APK_URL"
@@ -242,13 +292,16 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 Build ${{ github.run_number }} ReSukiSU Multi-Manager KPM"
+          TITLE="Zeus Kernel GKI 5.15 Build #${{ github.run_number }} ReSukiSU Multi-Manager KPM"
           FILES="Zeus-Kernel-Anykernel.zip"
-          [ -f "Zeus-Kernel-boot.img" ] && FILES="$FILES Zeus-Kernel-boot.img"
-          [ -f "ReSukiSU-Manager.apk" ] && FILES="$FILES ReSukiSU-Manager.apk"
-
+          if [ -f "Zeus-Kernel-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-boot.img"
+          fi
+          if [ -f "ReSukiSU-Manager.apk" ]; then
+            FILES="$FILES ReSukiSU-Manager.apk"
+          fi
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI Full LTO com ReSukiSU Multi-Manager, KernelSU-Next e KPM."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI Full LTO com ReSukiSU Multi-Manager, KPM e WireGuard para Redmi Note 12 tapas topaz."
           fi
