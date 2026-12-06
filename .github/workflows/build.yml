@@ -72,56 +72,7 @@ jobs:
           fi
           echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
 
-          python3 -c '
-          import sys, struct, hashlib, urllib.request, json, re
-          apk_sign_path = sys.argv[1]
-          api_url = "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest"
-          req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
-          data = json.loads(urllib.request.urlopen(req).read().decode())
-          apk_assets = [a for a in data.get("assets", []) if a["name"].endswith(".apk")]
-          def extract_v2_sig(apk_url):
-              apk_data = urllib.request.urlopen(urllib.request.Request(apk_url, headers={"User-Agent": "Mozilla/5.0"})).read()
-              eocd_offset = apk_data.rfind(b"PK")
-              cd_offset = struct.unpack_from("<I", apk_data, eocd_offset + 16)[0]
-              block_size = struct.unpack_from("<Q", apk_data, cd_offset - 24)[0]
-              block_start = cd_offset - 8 - block_size
-              pos = block_start + 8
-              end_pairs = cd_offset - 24
-              while pos < end_pairs:
-                  pair_len = struct.unpack_from("<Q", apk_data, pos)[0]
-                  pair_id = struct.unpack_from("<I", apk_data, pos + 8)[0]
-                  if pair_id == 0x7109871a:
-                      v2_block = apk_data[pos + 12 : pos + 8 + pair_len]
-                      signed_data_len = struct.unpack_from("<I", v2_block, 8)[0]
-                      signed_data = v2_block[12 : 12 + signed_data_len]
-                      digests_len = struct.unpack_from("<I", signed_data, 0)[0]
-                      certs_offset = 4 + digests_len
-                      first_cert_len = struct.unpack_from("<I", signed_data, certs_offset + 4)[0]
-                      first_cert = signed_data[certs_offset + 8 : certs_offset + 8 + first_cert_len]
-                      return first_cert_len, hashlib.sha256(first_cert).hexdigest()
-                  pos += 8 + pair_len
-              raise RuntimeError("Bloco v2 nao encontrado")
-          seen = set()
-          entries = []
-          for asset in apk_assets:
-              size, sha256_hex = extract_v2_sig(asset["browser_download_url"])
-              if (size, sha256_hex) not in seen:
-                  seen.add((size, sha256_hex))
-                  print(f"[KSU_NEXT - {asset["name"]}] Size: 0x{size:x} | SHA256: {sha256_hex}")
-                  entries.append(f"	{{ 0x{size:x}, "{sha256_hex}" }},")
-          with open(apk_sign_path, "r") as f:
-              code = f.read()
-          pattern = r"(expected_manager_signatures\[\]\s*=\s*\{)"
-          if not re.search(pattern, code):
-              raise RuntimeError("Array expected_manager_signatures nao encontrado em apk_sign.c")
-          injected = "
-".join(entries)
-          new_code, _ = re.subn(pattern, rf"
-{injected}", code, count=1)
-          with open(apk_sign_path, "w") as f:
-              f.write(new_code)
-          print(f"Injetadas {len(entries)} entradas no array expected_manager_signatures!")
-          ' "$APK_SIGN_FILE"
+          echo "aW1wb3J0IHN5cywgc3RydWN0LCBoYXNobGliLCB1cmxsaWIucmVxdWVzdCwganNvbiwgcmUKCmFwa19zaWduX3BhdGggPSBzeXMuYXJndlsxXQphcGlfdXJsID0gImh0dHBzOi8vYXBpLmdpdGh1Yi5jb20vcmVwb3MvS2VybmVsU1UtTmV4dC9LZXJuZWxTVS1OZXh0L3JlbGVhc2VzL2xhdGVzdCIKcmVxID0gdXJsbGliLnJlcXVlc3QuUmVxdWVzdChhcGlfdXJsLCBoZWFkZXJzPXsiVXNlci1BZ2VudCI6ICJNb3ppbGxhLzUuMCJ9KQp3aXRoIHVybGxpYi5yZXF1ZXN0LnVybG9wZW4ocmVxKSBhcyByZXNwOgogICAgZGF0YSA9IGpzb24ubG9hZHMocmVzcC5yZWFkKCkuZGVjb2RlKCkpCgphcGtfYXNzZXRzID0gW2EgZm9yIGEgaW4gZGF0YS5nZXQoImFzc2V0cyIsIFtdKSBpZiBhWyJuYW1lIl0uZW5kc3dpdGgoIi5hcGsiKV0KaWYgbm90IGFwa19hc3NldHM6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoIk5lbmh1bSBBUEsgZW5jb250cmFkbyBuYSByZWxlYXNlIG1haXMgcmVjZW50ZSBkZSBLZXJuZWxTVS1OZXh0IikKCmRlZiBleHRyYWN0X3YyX3NpZyhhcGtfdXJsKToKICAgIHByaW50KGYiQmFpeGFuZG8gQVBLOiB7YXBrX3VybH0iKQogICAgYXBrX2RhdGEgPSB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHVybGxpYi5yZXF1ZXN0LlJlcXVlc3QoYXBrX3VybCwgaGVhZGVycz17IlVzZXItQWdlbnQiOiAiTW96aWxsYS81LjAifSkpLnJlYWQoKQogICAgZW9jZF9vZmZzZXQgPSBhcGtfZGF0YS5yZmluZChiIlx4NTBceDRiXHgwNVx4MDYiKQogICAgY2Rfb2Zmc2V0ID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIGFwa19kYXRhLCBlb2NkX29mZnNldCArIDE2KVswXQogICAgaWYgYXBrX2RhdGFbY2Rfb2Zmc2V0IC0gMTYgOiBjZF9vZmZzZXRdICE9IGIiQVBLIFNpZyBCbG9jayA0MiI6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCJBUEsgU2lnIEJsb2NrIDQyIG5hbyBlbmNvbnRyYWRvIikKICAgIGJsb2NrX3NpemUgPSBzdHJ1Y3QudW5wYWNrX2Zyb20oIjxRIiwgYXBrX2RhdGEsIGNkX29mZnNldCAtIDI0KVswXQogICAgYmxvY2tfc3RhcnQgPSBjZF9vZmZzZXQgLSA4IC0gYmxvY2tfc2l6ZQogICAgcG9zID0gYmxvY2tfc3RhcnQgKyA4CiAgICBlbmRfcGFpcnMgPSBjZF9vZmZzZXQgLSAyNAogICAgd2hpbGUgcG9zIDwgZW5kX3BhaXJzOgogICAgICAgIHBhaXJfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8USIsIGFwa19kYXRhLCBwb3MpWzBdCiAgICAgICAgcGFpcl9pZCA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBhcGtfZGF0YSwgcG9zICsgOClbMF0KICAgICAgICBpZiBwYWlyX2lkID09IDB4NzEwOTg3MWE6CiAgICAgICAgICAgIHYyX2Jsb2NrID0gYXBrX2RhdGFbcG9zICsgMTIgOiBwb3MgKyA4ICsgcGFpcl9sZW5dCiAgICAgICAgICAgIHNpZ25lZF9kYXRhX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCB2Ml9ibG9jaywgOClbMF0KICAgICAgICAgICAgc2lnbmVkX2RhdGEgPSB2Ml9ibG9ja1sxMiA6IDEyICsgc2lnbmVkX2RhdGFfbGVuXQogICAgICAgICAgICBkaWdlc3RzX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBzaWduZWRfZGF0YSwgMClbMF0KICAgICAgICAgICAgY2VydHNfb2Zmc2V0ID0gNCArIGRpZ2VzdHNfbGVuCiAgICAgICAgICAgIGZpcnN0X2NlcnRfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIHNpZ25lZF9kYXRhLCBjZXJ0c19vZmZzZXQgKyA0KVswXQogICAgICAgICAgICBmaXJzdF9jZXJ0ID0gc2lnbmVkX2RhdGFbY2VydHNfb2Zmc2V0ICsgOCA6IGNlcnRzX29mZnNldCArIDggKyBmaXJzdF9jZXJ0X2xlbl0KICAgICAgICAgICAgcmV0dXJuIGZpcnN0X2NlcnRfbGVuLCBoYXNobGliLnNoYTI1NihmaXJzdF9jZXJ0KS5oZXhkaWdlc3QoKQogICAgICAgIHBvcyArPSA4ICsgcGFpcl9sZW4KICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiQmxvY28gdjIgbmFvIGVuY29udHJhZG8iKQoKc2VlbiA9IHNldCgpCmVudHJpZXMgPSBbXQpmb3IgYXNzZXQgaW4gYXBrX2Fzc2V0czoKICAgIHNpemUsIHNoYTI1Nl9oZXggPSBleHRyYWN0X3YyX3NpZyhhc3NldFsiYnJvd3Nlcl9kb3dubG9hZF91cmwiXSkKICAgIGlmIChzaXplLCBzaGEyNTZfaGV4KSBub3QgaW4gc2VlbjoKICAgICAgICBzZWVuLmFkZCgoc2l6ZSwgc2hhMjU2X2hleCkpCiAgICAgICAgcHJpbnQoZiJbS1NVX05FWFQgLSB7YXNzZXRbJ25hbWUnXX1dIFNpemU6IDB4e3NpemU6eH0gfCBTSEEyNTY6IHtzaGEyNTZfaGV4fSIpCiAgICAgICAgZW50cmllcy5hcHBlbmQoZicgICAge3sgMHh7c2l6ZTp4fSwgIntzaGEyNTZfaGV4fSIgfX0sJykKCndpdGggb3BlbihhcGtfc2lnbl9wYXRoLCAiciIpIGFzIGY6CiAgICBjb2RlID0gZi5yZWFkKCkKCnBhdHRlcm4gPSByJyhleHBlY3RlZF9tYW5hZ2VyX3NpZ25hdHVyZXNcW1xdXHMqPVxzKlx7KScKaWYgbm90IHJlLnNlYXJjaChwYXR0ZXJuLCBjb2RlKToKICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiQXJyYXkgZXhwZWN0ZWRfbWFuYWdlcl9zaWduYXR1cmVzIG5hbyBlbmNvbnRyYWRvIGVtIGFwa19zaWduLmMiKQoKam9pbmVkX2VudHJpZXMgPSAiXG4iLmpvaW4oZW50cmllcykKbmV3X2NvZGUsIF8gPSByZS5zdWJuKHBhdHRlcm4sIHJmJ1wxXG57am9pbmVkX2VudHJpZXN9JywgY29kZSwgY291bnQ9MSkKCndpdGggb3BlbihhcGtfc2lnbl9wYXRoLCAidyIpIGFzIGY6CiAgICBmLndyaXRlKG5ld19jb2RlKQoKcHJpbnQoZiJJbmpldGFkYXMge2xlbihlbnRyaWVzKX0gYXNzaW5hdHVyYXMgZG8gS2VybmVsU1UtTmV4dCBubyBhcnJheSBleHBlY3RlZF9tYW5hZ2VyX3NpZ25hdHVyZXMhIikK" | base64 -d | python3 - "$APK_SIGN_FILE"
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -172,6 +123,7 @@ jobs:
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
+          sed -i 's/^          //' $FRAG
           echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
@@ -209,18 +161,19 @@ jobs:
           if [ -f "oImage" ]; then
             rm -f Image
             mv oImage Image
-            echo "KPM patch aplicado com sucesso na Image!"
+            echo "Image patcheada com sucesso para KPM!"
           else
-            echo "Erro critico: oImage nao foi gerado pelo patch_linux."
+            echo "Erro critico: patch_linux nao gerou oImage."
             exit 1
           fi
 
-      - name: Package AnyKernel3 Stock Repack and Download ReSukiSU APK
+      - name: Package AnyKernel3 Stock Repack and Download Managers
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
+
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -259,18 +212,24 @@ jobs:
 
           write_boot;
           EOF
+          sed -i 's/^          //' AnyKernel3/anykernel.sh
+
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
+
           if [ -f "boot.zip" ]; then
+            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
+
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
               MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
               curl -fL -o magisk.apk "$MAGISK_URL"
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
+
               ROOT_DIR="$(pwd)"
               mkdir -p boot_repack && cd boot_repack
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
@@ -279,8 +238,10 @@ jobs:
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
+              echo "Zeus-Kernel-boot.img gerado com sucesso!"
             fi
           fi
+
           RESUKISU_APK_URL=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$RESUKISU_APK_URL" ] && [ "$RESUKISU_APK_URL" != "null" ]; then
             curl -fL -o ReSukiSU-Manager.apk "$RESUKISU_APK_URL"
@@ -303,5 +264,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI Full LTO com ReSukiSU Multi-Manager, KPM e WireGuard para Redmi Note 12 tapas topaz."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI com ReSukiSU Multi-Manager, KernelSU-Next e KPM nativo."
           fi
