@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + WireGuard
+name: Build Optimized GKI 5.15 ReSukiSU + Multi-Manager + KPM + WireGuard
 
 on:
   workflow_dispatch:
@@ -43,25 +43,24 @@ jobs:
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
-      - name: Resolve Latest Stable KernelSU Tag
+      - name: Resolve Latest ReSukiSU Tag
         id: ksu
         run: |
-          KSU_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
+          KSU_TAG=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.tag_name')
           if [ -z "$KSU_TAG" ] || [ "$KSU_TAG" = "null" ]; then
-            echo "Erro crítico: Não foi possível detectar a tag estável mais recente do KernelSU."
-            exit 1
+            KSU_TAG="main"
           fi
-          echo "Tag estável detectada: ${KSU_TAG}"
+          echo "Versão ReSukiSU detectada: ${KSU_TAG}"
           echo "tag=${KSU_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-${{ github.run_id }}
+          key: ccache-gki-5.15-resukisu-${{ steps.ksu.outputs.tag }}-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-
-            ccache-gki-5.15-ksu-
+            ccache-gki-5.15-resukisu-${{ steps.ksu.outputs.tag }}-
+            ccache-gki-5.15-resukisu-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
@@ -70,7 +69,7 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Official Stable KernelSU + Multi-Manager Support
+      - name: Inject ReSukiSU + Multi-Manager (Including KernelSU-Next)
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
@@ -79,100 +78,93 @@ jobs:
           # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu
 
-          # Injeta a última release estável oficial do KernelSU
-          curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
+          # Injeta o ReSukiSU (branch builtin para kernels compilados na árvore)
+          curl -fLSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/builtin/kernel/setup.sh" | bash -s builtin
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
+            echo "Erro crítico: Falha ao injetar o ReSukiSU."
             exit 1
           fi
 
-          # Localiza o apk_sign.c na árvore do KernelSU
+          # Localiza o arquivo de assinaturas do ReSukiSU e injeta também as chaves do KernelSU-Next (padrão e spoofed)
           APK_SIGN_FILE=$(find KernelSU drivers/kernelsu -name "apk_sign.c" 2>/dev/null | head -n 1)
-          if [ -z "$APK_SIGN_FILE" ]; then
-            echo "Erro crítico: apk_sign.c não encontrado."
-            exit 1
-          fi
-          echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
-
-          # Baixa os APKs mais recentes do SukiSU-Nova e KernelSU-Next e injeta suas assinaturas v2
-          python3 - "$APK_SIGN_FILE" << 'EOF'
+          if [ -n "$APK_SIGN_FILE" ]; then
+            echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
+            python3 - "$APK_SIGN_FILE" << 'EOF'
           import sys, struct, hashlib, urllib.request, json, re
 
           apk_sign_path = sys.argv[1]
 
-          repos = [
-              ("SUKISU_NOVA", "SukiSU-Nova/SukiSU-Nova"),
-              ("KSU_NEXT", "KernelSU-Next/KernelSU-Next")
-          ]
-
-          def get_latest_apk_v2_sig(repo):
-              api_url = f"https://api.github.com/repos/{repo}/releases/latest"
-              req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
-              with urllib.request.urlopen(req) as resp:
-                  data = json.loads(resp.read().decode())
-              apk_url = next((a["browser_download_url"] for a in data.get("assets", []) if a["name"].endswith(".apk")), None)
-              if not apk_url:
-                  raise RuntimeError(f"Nenhum APK encontrado na release mais recente de {repo}")
-              print(f"Baixando APK de {repo}: {apk_url}")
+          def extract_apk_v2_sig(apk_url):
               apk_data = urllib.request.urlopen(urllib.request.Request(apk_url, headers={"User-Agent": "Mozilla/5.0"})).read()
-              
-              # Localiza o End of Central Directory (EOCD) do ZIP/APK
-              eocd_offset = apk_data.rfind(b"\x50\x4b\x05\x06")
+              eocd_offset = apk_data.rfind(b"PK")
               cd_offset = struct.unpack_from("<I", apk_data, eocd_offset + 16)[0]
-              
-              # Verifica o APK Signing Block imediatamente antes do Central Directory
               magic = apk_data[cd_offset - 16 : cd_offset]
               if magic != b"APK Sig Block 42":
-                  raise RuntimeError(f"APK Sig Block 42 não encontrado em {repo}")
+                  raise RuntimeError("APK Sig Block 42 não encontrado")
               block_size = struct.unpack_from("<Q", apk_data, cd_offset - 24)[0]
               block_start = cd_offset - 8 - block_size
-              
               pos = block_start + 8
               end_pairs = cd_offset - 24
               while pos < end_pairs:
                   pair_len = struct.unpack_from("<Q", apk_data, pos)[0]
                   pair_id = struct.unpack_from("<I", apk_data, pos + 8)[0]
-                  if pair_id == 0x7109871a:  # ID do esquema de assinatura APK v2
+                  if pair_id == 0x7109871a:
                       v2_block = apk_data[pos + 12 : pos + 8 + pair_len]
-                      signers_len = struct.unpack_from("<I", v2_block, 0)[0]
-                      signer_len = struct.unpack_from("<I", v2_block, 4)[0]
                       signed_data_len = struct.unpack_from("<I", v2_block, 8)[0]
                       signed_data = v2_block[12 : 12 + signed_data_len]
                       digests_len = struct.unpack_from("<I", signed_data, 0)[0]
                       certs_offset = 4 + digests_len
-                      certs_len = struct.unpack_from("<I", signed_data, certs_offset)[0]
                       first_cert_len = struct.unpack_from("<I", signed_data, certs_offset + 4)[0]
                       first_cert = signed_data[certs_offset + 8 : certs_offset + 8 + first_cert_len]
-                      cert_sha256 = hashlib.sha256(first_cert).hexdigest()
-                      return first_cert_len, cert_sha256
+                      return first_cert_len, hashlib.sha256(first_cert).hexdigest()
                   pos += 8 + pair_len
-              raise RuntimeError(f"Bloco de assinatura v2 (0x7109871a) não encontrado em {repo}")
+              raise RuntimeError("Bloco v2 não encontrado")
 
-          extra_checks = []
-          for name, repo in repos:
-              size, sha256_hex = get_latest_apk_v2_sig(repo)
-              print(f"[{name}] Size: 0x{size:x} ({size}) | SHA256: {sha256_hex}")
-              extra_checks.append(f'check_v2_signature(path, 0x{size:x}, "{sha256_hex}")')
+          api_url = "https://api.github.com/repos/KernelSU-Next/KernelSU-Next/releases/latest"
+          req = urllib.request.Request(api_url, headers={"User-Agent": "Mozilla/5.0"})
+          with urllib.request.urlopen(req) as resp:
+              data = json.loads(resp.read().decode())
+
+          ksun_sigs = []
+          for asset in data.get("assets", []):
+              name = asset["name"]
+              if name.endswith(".apk"):
+                  size, sha256_hex = extract_apk_v2_sig(asset["browser_download_url"])
+                  print(f"[KSU-Next: {name}] Size: 0x{size:x} ({size}) | SHA256: {sha256_hex}")
+                  if (size, sha256_hex) not in ksun_sigs:
+                      ksun_sigs.append((size, sha256_hex))
 
           with open(apk_sign_path, "r") as f:
               code = f.read()
 
-          # Injeta os checks adicionais no retorno de check_v2_signature dentro de is_manager_apk
-          pattern = r'(return\s+check_v2_signature\s*\([^;]+?)(\s*;)'
-          if not re.search(pattern, code):
-              raise RuntimeError("Padrão 'return check_v2_signature(...);' não encontrado em apk_sign.c")
-
-          joined_extra = " ||\n\t       ".join(extra_checks)
-          new_code, count = re.subn(pattern, rf'\1 ||\n\t       {joined_extra}\2', code, count=1)
-
-          with open(apk_sign_path, "w") as f:
-              f.write(new_code)
-
-          print(f"Sucesso: {len(extra_checks)} assinaturas adicionais injetadas em {apk_sign_path}!")
+          # Suporta tanto arrays apk_sign_key_t[] quanto chamadas check_v2_signature()
+          array_match = re.search(r'(apk_sign_key_t\s+\w+\s*\[\s*\]\s*=\s*\{)(.*?)(\};)', code, flags=re.DOTALL)
+          if array_match and ksun_sigs:
+              entries = "
+".join([f'	{{ .size = 0x{s:x}, .sha256 = "{h}" }}, /* KernelSU-Next */' for s, h in ksun_sigs])
+              new_code = code[:array_match.end(2)] + "
+" + entries + "
+" + code[array_match.start(3):]
+              with open(apk_sign_path, "w") as f:
+                  f.write(new_code)
+              print(f"Sucesso: {len(ksun_sigs)} assinatura(s) do KernelSU-Next adicionadas ao array multi-manager!")
+          elif ksun_sigs:
+              pattern = r'(return\s+check_v2_signature\s*\([^;]+?)(\s*;)'
+              if re.search(pattern, code):
+                  extra = " ||
+	       ".join([f'check_v2_signature(path, 0x{s:x}, "{h}")' for s, h in ksun_sigs])
+                  new_code, _ = re.subn(pattern, rf' ||
+	       {extra}', code, count=1)
+                  with open(apk_sign_path, "w") as f:
+                      f.write(new_code)
+                  print(f"Sucesso: {len(ksun_sigs)} assinatura(s) do KernelSU-Next injetadas em is_manager_apk!")
+              else:
+                  print("Aviso: Estrutura de apk_sign.c não reconhecida; mantendo tabela nativa do ReSukiSU.")
           EOF
+          fi
 
-          echo "KernelSU estável oficial (${KSU_TAG}) + Multi-Manager injetados com sucesso!"
+          echo "ReSukiSU + Multi-Manager injetados com sucesso!"
 
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
@@ -182,6 +174,11 @@ jobs:
           cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
+
+          # 0. RESUKISU MULTI-MANAGER & KPM NATIVO
+          CONFIG_KSU=y
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          CONFIG_KPM=y
 
           # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
@@ -275,14 +272,30 @@ jobs:
           
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
+      - name: Patch Kernel Image for KPM
+        run: |
+          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
+          curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
+          chmod +x patch_linux
+          ./patch_linux
+          if [ -f "oImage" ]; then
+            rm -f Image
+            mv oImage Image
+            echo "Patch KPM aplicado com sucesso na Image!"
+          else
+            echo "Erro crítico: patch_linux não gerou oImage."
+            exit 1
+          fi
+          rm -f patch_linux
+
+      - name: Package AnyKernel3, Stock Repack & Download ReSukiSU APK
         env:
           KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          # 1. Clona AnyKernel3 e copia o Image final
+          # 1. Clona AnyKernel3 e copia o Image final (já patcheado com KPM)
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
           
@@ -293,7 +306,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU Multi-Manager)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + ReSukiSU Multi-Manager + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -363,15 +376,15 @@ jobs:
             echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
-          echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
-          KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          # 5. Baixa o APK oficial do ReSukiSU
+          echo "Baixando o APK do ReSukiSU..."
+          RESUKISU_APK_URL=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           
-          if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
-            curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
-            echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
+          if [ -n "$RESUKISU_APK_URL" ] && [ "$RESUKISU_APK_URL" != "null" ]; then
+            curl -fL -o ReSukiSU-Manager.apk "$RESUKISU_APK_URL"
+            echo "APK do ReSukiSU baixado com sucesso!"
           else
-            echo "Aviso: Não foi possível obter o APK oficial do KernelSU para a tag ${KSU_TAG}."
+            echo "Aviso: Não foi possível obter o APK do ReSukiSU automaticamente."
           fi
 
       - name: Publish to GitHub Release
@@ -381,19 +394,19 @@ jobs:
         run: |
           cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG} Multi-Manager)"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ReSukiSU ${KSU_TAG} Multi-Manager + KPM)"
           FILES="Zeus-Kernel-Anykernel.zip"
 
           if [ -f "Zeus-Kernel-boot.img" ]; then
             FILES="$FILES Zeus-Kernel-boot.img"
           fi
 
-          if [ -f "KernelSU-Official-Manager.apk" ]; then
-            FILES="$FILES KernelSU-Official-Manager.apk"
+          if [ -f "ReSukiSU-Manager.apk" ]; then
+            FILES="$FILES ReSukiSU-Manager.apk"
           fi
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU oficial estável (${KSU_TAG}), suporte multi-manager (KernelSU Oficial, SukiSU-Nova e KernelSU-Next) e WireGuard para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU (${KSU_TAG}), suporte Multi-Manager (ReSukiSU, KernelSU Oficial, SukiSU-Nova, RKSU, MKSU e assinaturas KernelSU-Next), KPM integrado e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
