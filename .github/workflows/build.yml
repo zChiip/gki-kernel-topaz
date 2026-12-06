@@ -49,7 +49,7 @@ jobs:
           sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
 
           sudo mkdir -p /usr/local/bin
-          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
 
       - name: Resolve Latest Stable Releases (No CI)
@@ -184,39 +184,39 @@ jobs:
           for ksu_dir in drivers/kernelsu KernelSU; do
             if [ -d "$ksu_dir" ]; then
               python3 - "$ksu_dir" << 'PYEOF'
-import os, re, sys
+          import os, re, sys
 
-base = sys.argv[1]
-uapi_dir = None
-for root, dirs, files in os.walk(base):
-    if os.path.basename(root) == "uapi" and "app_profile.h" in files:
-        uapi_dir = root
-        break
+          base = sys.argv[1]
+          uapi_dir = None
+          for root, dirs, files in os.walk(base):
+              if os.path.basename(root) == "uapi" and "app_profile.h" in files:
+                  uapi_dir = root
+                  break
 
-if uapi_dir:
-    patched = 0
-    for root, dirs, files in os.walk(base):
-        for fn in files:
-            if fn.endswith((".c", ".h")):
-                fp = os.path.join(root, fn)
-                with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
+          if uapi_dir:
+              patched = 0
+              for root, dirs, files in os.walk(base):
+                  for fn in files:
+                      if fn.endswith((".c", ".h")):
+                          fp = os.path.join(root, fn)
+                          with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                              content = f.read()
 
-                def repl(match):
-                    inc_subpath = match.group(1)
-                    target = os.path.join(uapi_dir, inc_subpath)
-                    if os.path.exists(target):
-                        rel = os.path.relpath(target, root).replace(os.sep, "/")
-                        return f'#include "{rel}"'
-                    return match.group(0)
+                          def repl(match):
+                              inc_subpath = match.group(1)
+                              target = os.path.join(uapi_dir, inc_subpath)
+                              if os.path.exists(target):
+                                  rel = os.path.relpath(target, root).replace(os.sep, "/")
+                                  return f'#include "{rel}"'
+                              return match.group(0)
 
-                new_content = re.sub(r'#include\s+"uapi/([^"]+)"', repl, content)
-                if new_content != content:
-                    with open(fp, "w", encoding="utf-8") as f:
-                        f.write(new_content)
-                    patched += 1
-    print(f"[{base}] Arquivos com include uapi ajustados: {patched}")
-PYEOF
+                          new_content = re.sub(r'#include\s+"uapi/([^"]+)"', repl, content)
+                          if new_content != content:
+                              with open(fp, "w", encoding="utf-8") as f:
+                                  f.write(new_content)
+                              patched += 1
+              print(f"[{base}] Arquivos com include uapi ajustados: {patched}")
+          PYEOF
             fi
           done
 
@@ -231,17 +231,15 @@ PYEOF
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
 
-          cat << 'EOF' > $FRAG
+          cat << 'EOF' > "$FRAG"
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
           CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
 
-          # 2. DESEMPENHO DE CPU E AGENDADORES
           CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_NET_SCH_FQ_CODEL=y
@@ -249,7 +247,6 @@ PYEOF
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
 
-          # 3. MULTITAREFA & ZRAM (OTIMIZADO ZSTD/LZ4)
           CONFIG_ZRAM=y
           CONFIG_ZSMALLOC=y
           CONFIG_ZRAM_WRITEBACK=y
@@ -260,7 +257,6 @@ PYEOF
           CONFIG_CRYPTO_ZSTD=y
           CONFIG_ZRAM_DEF_COMP_LZ4=y
 
-          # 4. OTIMIZAÇÕES DE ARMAZENAMENTO / IO-URING & F2FS
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
@@ -268,23 +264,19 @@ PYEOF
           CONFIG_SYNC_FILE=y
           CONFIG_PROFILING=y
 
-          # 5. OTIMIZAÇÕES DE REDE E WIREGUARD NATIVO
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
 
-          # 6. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
-          # 7. SEGURANÇA E PROTEÇÃO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -333,7 +325,7 @@ PYEOF
           KSU_NEXT_APK_URL: ${{ steps.resolve_versions.outputs.ksu_next_apk_url }}
           SUKISU_NOVA_APK_URL: ${{ steps.resolve_versions.outputs.sukisu_nova_apk_url }}
         run: |
-          cd $GITHUB_WORKSPACE
+          cd "$GITHUB_WORKSPACE"
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
@@ -437,7 +429,7 @@ PYEOF
           KSU_NEXT_TAG: ${{ steps.resolve_versions.outputs.ksu_next_tag }}
           SUKISU_NOVA_TAG: ${{ steps.resolve_versions.outputs.sukisu_nova_tag }}
         run: |
-          cd $GITHUB_WORKSPACE
+          cd "$GITHUB_WORKSPACE"
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ${ACTIVE_LABEL} ${ACTIVE_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
