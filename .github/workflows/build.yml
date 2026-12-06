@@ -206,6 +206,16 @@ jobs:
           cd "$GITHUB_WORKSPACE/gki_kernel"
           find build -type f -name "*.sh" -exec sed -i '/savedefconfig does not match/,/return 1/ s/return 1/# return 1/' {} + 2>/dev/null || true
 
+          KSU_INC_FLAGS="-I$GITHUB_WORKSPACE/gki_kernel/common/drivers/kernelsu"
+          APP_PROF_HEADER=$(find "$GITHUB_WORKSPACE/gki_kernel/common/drivers/kernelsu" -path "*/uapi/app_profile.h" | head -n 1)
+          if [ -n "$APP_PROF_HEADER" ]; then
+            UAPI_PARENT_DIR=$(dirname "$(dirname "$APP_PROF_HEADER")")
+            KSU_INC_FLAGS="$KSU_INC_FLAGS -I$UAPI_PARENT_DIR"
+            echo "Encontrado app_profile.h em: $APP_PROF_HEADER (adicionando -I$UAPI_PARENT_DIR)"
+          else
+            echo "Aviso: app_profile.h nao encontrado dentro de drivers/kernelsu."
+          fi
+
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
@@ -215,6 +225,8 @@ jobs:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
 
+          export KCFLAGS="$KSU_INC_FLAGS"
+          export KBUILD_CPPFLAGS="$KSU_INC_FLAGS"
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
