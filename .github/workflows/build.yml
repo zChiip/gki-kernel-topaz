@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 ReSukiSU Multi-Manager
+name: Build Optimized GKI 5.15 KernelSU + WireGuard
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space and Setup Swap 24GB
+      - name: Free Disk Space & Setup Swap (24GB)
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /opt/ghc
@@ -22,8 +22,11 @@ jobs:
           sudo rm -rf /opt/android
           sudo apt-get clean
           sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
+          
           sudo swapoff -a || true
           sudo rm -f /swapfile
+          
+          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -31,109 +34,147 @@ jobs:
           free -h
           df -h
 
-      - name: Setup Build Environment and Dependencies
+      - name: Setup Build Environment & Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
+
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
+
+      - name: Resolve Latest Stable KernelSU Tag
+        id: ksu
+        run: |
+          KSU_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
+          if [ -z "$KSU_TAG" ] || [ "$KSU_TAG" = "null" ]; then
+            echo "Erro crítico: Não foi possível detectar a tag estável mais recente do KernelSU."
+            exit 1
+          fi
+          echo "Tag estável detectada: ${KSU_TAG}"
+          echo "tag=${KSU_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-resukisu-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-resukisu-
+            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-
+            ccache-gki-5.15-ksu-
             ccache-gki-5.15-
 
-      - name: Sync AOSP Common Kernel 5.15 Base Android 13
+      - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
         run: |
           mkdir -p gki_kernel && cd gki_kernel
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject ReSukiSU and KernelSU-Next Signatures
+      - name: Inject Official Stable KernelSU
+        env:
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd gki_kernel/common
+          
+          # Remove vestígios antigos caso existam
           rm -rf KernelSU drivers/kernelsu
-          curl -LSs "https://raw.githubusercontent.com/ReSukiSU/ReSukiSU/main/kernel/setup.sh" | bash -s main
+
+          # Injeta a última release estável oficial do KernelSU
+          curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro critico: Falha ao injetar o ReSukiSU."
+            echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
             exit 1
           fi
+          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
-          APK_SIGN_FILE=$(find KernelSU drivers/kernelsu -name "apk_sign.c" 2>/dev/null | head -n 1)
-          if [ -z "$APK_SIGN_FILE" ]; then
-            echo "Erro critico: apk_sign.c nao encontrado."
-            exit 1
-          fi
-          echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
-
-          echo "aW1wb3J0IHN5cywgc3RydWN0LCBoYXNobGliLCB1cmxsaWIucmVxdWVzdCwganNvbiwgcmUKCmFwa19zaWduX3BhdGggPSBzeXMuYXJndlsxXQpzaWduX2hfcGF0aCA9IGFwa19zaWduX3BhdGgucmVwbGFjZSgiYXBrX3NpZ24uYyIsICJtYW5hZ2VyX3NpZ24uaCIpCgphcGlfdXJsID0gImh0dHBzOi8vYXBpLmdpdGh1Yi5jb20vcmVwb3MvS2VybmVsU1UtTmV4dC9LZXJuZWxTVS1OZXh0L3JlbGVhc2VzL2xhdGVzdCIKcmVxID0gdXJsbGliLnJlcXVlc3QuUmVxdWVzdChhcGlfdXJsLCBoZWFkZXJzPXsiVXNlci1BZ2VudCI6ICJNb3ppbGxhLzUuMCJ9KQp3aXRoIHVybGxpYi5yZXF1ZXN0LnVybG9wZW4ocmVxKSBhcyByZXNwOgogICAgZGF0YSA9IGpzb24ubG9hZHMocmVzcC5yZWFkKCkuZGVjb2RlKCkpCgphcGtfYXNzZXRzID0gW2EgZm9yIGEgaW4gZGF0YS5nZXQoImFzc2V0cyIsIFtdKSBpZiBhWyJuYW1lIl0uZW5kc3dpdGgoIi5hcGsiKV0KaWYgbm90IGFwa19hc3NldHM6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoIk5lbmh1bSBBUEsgZW5jb250cmFkbyBuYSByZWxlYXNlIG1haXMgcmVjZW50ZSBkZSBLZXJuZWxTVS1OZXh0IikKCmRlZiBleHRyYWN0X3YyX3NpZyhhcGtfdXJsKToKICAgIHByaW50KGYiQmFpeGFuZG8gQVBLOiB7YXBrX3VybH0iKQogICAgYXBrX2RhdGEgPSB1cmxsaWIucmVxdWVzdC51cmxvcGVuKHVybGxpYi5yZXF1ZXN0LlJlcXVlc3QoYXBrX3VybCwgaGVhZGVycz17IlVzZXItQWdlbnQiOiAiTW96aWxsYS81LjAifSkpLnJlYWQoKQogICAgZW9jZF9vZmZzZXQgPSBhcGtfZGF0YS5yZmluZChiIlx4NTBceDRiXHgwNVx4MDYiKQogICAgY2Rfb2Zmc2V0ID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIGFwa19kYXRhLCBlb2NkX29mZnNldCArIDE2KVswXQogICAgaWYgYXBrX2RhdGFbY2Rfb2Zmc2V0IC0gMTYgOiBjZF9vZmZzZXRdICE9IGIiQVBLIFNpZyBCbG9jayA0MiI6CiAgICAgICAgcmFpc2UgUnVudGltZUVycm9yKCJBUEsgU2lnIEJsb2NrIDQyIG5hbyBlbmNvbnRyYWRvIikKICAgIGJsb2NrX3NpemUgPSBzdHJ1Y3QudW5wYWNrX2Zyb20oIjxRIiwgYXBrX2RhdGEsIGNkX29mZnNldCAtIDI0KVswXQogICAgYmxvY2tfc3RhcnQgPSBjZF9vZmZzZXQgLSA4IC0gYmxvY2tfc2l6ZQogICAgcG9zID0gYmxvY2tfc3RhcnQgKyA4CiAgICBlbmRfcGFpcnMgPSBjZF9vZmZzZXQgLSAyNAogICAgd2hpbGUgcG9zIDwgZW5kX3BhaXJzOgogICAgICAgIHBhaXJfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8USIsIGFwa19kYXRhLCBwb3MpWzBdCiAgICAgICAgcGFpcl9pZCA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBhcGtfZGF0YSwgcG9zICsgOClbMF0KICAgICAgICBpZiBwYWlyX2lkID09IDB4NzEwOTg3MWE6CiAgICAgICAgICAgIHYyX2Jsb2NrID0gYXBrX2RhdGFbcG9zICsgMTIgOiBwb3MgKyA4ICsgcGFpcl9sZW5dCiAgICAgICAgICAgIHNpZ25lZF9kYXRhX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCB2Ml9ibG9jaywgOClbMF0KICAgICAgICAgICAgc2lnbmVkX2RhdGEgPSB2Ml9ibG9ja1sxMiA6IDEyICsgc2lnbmVkX2RhdGFfbGVuXQogICAgICAgICAgICBkaWdlc3RzX2xlbiA9IHN0cnVjdC51bnBhY2tfZnJvbSgiPEkiLCBzaWduZWRfZGF0YSwgMClbMF0KICAgICAgICAgICAgY2VydHNfb2Zmc2V0ID0gNCArIGRpZ2VzdHNfbGVuCiAgICAgICAgICAgIGZpcnN0X2NlcnRfbGVuID0gc3RydWN0LnVucGFja19mcm9tKCI8SSIsIHNpZ25lZF9kYXRhLCBjZXJ0c19vZmZzZXQgKyA0KVswXQogICAgICAgICAgICBmaXJzdF9jZXJ0ID0gc2lnbmVkX2RhdGFbY2VydHNfb2Zmc2V0ICsgOCA6IGNlcnRzX29mZnNldCArIDggKyBmaXJzdF9jZXJ0X2xlbl0KICAgICAgICAgICAgcmV0dXJuIGZpcnN0X2NlcnRfbGVuLCBoYXNobGliLnNoYTI1NihmaXJzdF9jZXJ0KS5oZXhkaWdlc3QoKQogICAgICAgIHBvcyArPSA4ICsgcGFpcl9sZW4KICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigiQmxvY28gdjIgbmFvIGVuY29udHJhZG8iKQoKc2VlbiA9IHNldCgpCmVudHJpZXMgPSBbXQpmb3IgYXNzZXQgaW4gYXBrX2Fzc2V0czoKICAgIHNpemUsIHNoYTI1Nl9oZXggPSBleHRyYWN0X3YyX3NpZyhhc3NldFsiYnJvd3Nlcl9kb3dubG9hZF91cmwiXSkKICAgIGlmIChzaXplLCBzaGEyNTZfaGV4KSBub3QgaW4gc2VlbjoKICAgICAgICBzZWVuLmFkZCgoc2l6ZSwgc2hhMjU2X2hleCkpCiAgICAgICAgcHJpbnQoZiJbS1NVX05FWFQgLSB7YXNzZXRbJ25hbWUnXX1dIFNpemU6IDB4e3NpemU6eH0gfCBTSEEyNTY6IHtzaGEyNTZfaGV4fSIpCiAgICAgICAgZW50cmllcy5hcHBlbmQoKHNpemUsIHNoYTI1Nl9oZXgpKQoKd2l0aCBvcGVuKHNpZ25faF9wYXRoLCAiciIpIGFzIGY6CiAgICBoX2NvZGUgPSBmLnJlYWQoKQoKbWFjcm9fbGluZXMgPSBbXQp0YWJsZV9lbnRyaWVzID0gW10KZm9yIGlkeCwgKHN6LCBoc2gpIGluIGVudW1lcmF0ZShlbnRyaWVzKToKICAgIG1hY3JvX2xpbmVzLmFwcGVuZChmIiNkZWZpbmUgRVhQRUNURURfU0laRV9LU1VORVhUX3tpZHh9IDB4e3N6Onh9IikKICAgIG1hY3JvX2xpbmVzLmFwcGVuZChmJyNkZWZpbmUgRVhQRUNURURfSEFTSF9LU1VORVhUX3tpZHh9ICJ7aHNofSInKQogICAgdGFibGVfZW50cmllcy5hcHBlbmQoZiJ7eyBFWFBFQ1RFRF9TSVpFX0tTVU5FWFRfe2lkeH0sIEVYUEVDVEVEX0hBU0hfS1NVTkVYVF97aWR4fSB9fSIpCgpoX2NvZGVfbmV3LCBoX2NudCA9IHJlLnN1Ym4ocicodHlwZWRlZlxzK3N0cnVjdAgpJywgIlxuIi5qb2luKG1hY3JvX2xpbmVzKSArICJcblxuXDEiLCBoX2NvZGUsIGNvdW50PTEpCmlmIGhfY250ID09IDA6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoInR5cGVkZWYgc3RydWN0IG5hbyBlbmNvbnRyYWRvIGVtIG1hbmFnZXJfc2lnbi5oIikKd2l0aCBvcGVuKHNpZ25faF9wYXRoLCAidyIpIGFzIGY6CiAgICBmLndyaXRlKGhfY29kZV9uZXcpCnByaW50KGYiTWFjcm9zIGRlZmluaWRhcyBhbnRlcyBkZSB0eXBlZGVmIHN0cnVjdCBlbSB7c2lnbl9oX3BhdGh9ISIpCgp3aXRoIG9wZW4oYXBrX3NpZ25fcGF0aCwgInIiKSBhcyBmOgogICAgY19jb2RlID0gZi5yZWFkKCkKCmNfY29kZV9uZXcsIGNfY250ID0gcmUuc3VibigKICAgIHInKFx7XHMqRVhQRUNURURfU0laRV9PRkZJQ0lBTFxzKixccypFWFBFQ1RFRF9IQVNIX09GRklDSUFMXHMqXH1ccyosKScsCiAgICByJ1wxXG4gICAgJyArICIsXG4gICAgIi5qb2luKHRhYmxlX2VudHJpZXMpICsgIiwiLAogICAgY19jb2RlLAogICAgY291bnQ9MQopCmlmIGNfY250ID09IDA6CiAgICByYWlzZSBSdW50aW1lRXJyb3IoIkVudHJhZGEgRVhQRUNURURfU0laRV9PRkZJQ0lBTCBuYW8gZW5jb250cmFkYSBlbSBhcGtfc2lnbi5jIikKd2l0aCBvcGVuKGFwa19zaWduX3BhdGgsICJ3IikgYXMgZjoKICAgIGYud3JpdGUoY19jb2RlX25ldykKcHJpbnQoZiJTdWNlc3NvOiB7bGVuKGVudHJpZXMpfSBhc3NpbmF0dXJhcyBkbyBLZXJuZWxTVS1OZXh0IGluamV0YWRhcyBuYSB0YWJlbGEgYXBrX3NpZ25fa2V5X3QhIikK" | base64 -d | python3 - "$APK_SIGN_FILE"
-
-      - name: Generate zchip_optimize.fragment
+      - name: Gerar Fragmento zchip_optimize.fragment
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
+          
           cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
-          CONFIG_KSU=y
-          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
-          CONFIG_KPM=y
+
+          # 1. ECONOMIA DE BATERIA & AGENDAMENTO EFICIENTE
+          CONFIG_HZ_250=y
+          CONFIG_HZ=250
+          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+          # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
+          # CONFIG_PROFILING is not set
+
+          # 2. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
           CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
-          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-          CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
-          CONFIG_NET_SCH_FQ_CODEL=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
+
+          # 3. GERENCIAMENTO DE MEMÓRIA M-GLRU & ZRAM (ZSTD)
+          CONFIG_LRU_GEN=y
+          CONFIG_LRU_GEN_ENABLED=y
           CONFIG_ZRAM=y
           CONFIG_ZSMALLOC=y
           CONFIG_ZRAM_WRITEBACK=y
-          CONFIG_ZRAM_MEMORY_TRACKING=y
-          CONFIG_ZRAM_MULTI_COMP_PER_CPU=y
+          # CONFIG_ZRAM_MEMORY_TRACKING is not set
           CONFIG_CRYPTO_LZ4=y
           CONFIG_CRYPTO_LZ4HC=y
           CONFIG_CRYPTO_ZSTD=y
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
+          CONFIG_ZRAM_DEF_COMP_ZSTD=y
+
+          # 4. ARMAZENAMENTO, IO-URING, F2FS & OTG (EXFAT/NTFS3/CIFS)
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
           CONFIG_FS_SYNC=y
           CONFIG_SYNC_FILE=y
-          CONFIG_PROFILING=y
+          CONFIG_EXFAT_FS=y
+          CONFIG_NTFS3_FS=y
+          CONFIG_NTFS3_LZX_XPRESS=y
+          CONFIG_CIFS=y
+
+          # 5. OTIMIZAÇÕES DE REDE (TCP BBR + WIREGUARD NATIVO)
+          CONFIG_NET_SCH_FQ_CODEL=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
+
+          # 6. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
+
+          # 7. SEGURANÇA E PROTEÇÃO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
+
+          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
-          echo "GKI_DISABLE_DEBUG_FS=n" >> build.config.gki.aarch64
 
-      - name: Compile Optimized GKI Kernel Full LTO Mode
+          echo "FRAGMENT_CONFIG=arch/arm64/configs/zchip_optimize.fragment" >> build.config.gki.aarch64
+
+      - name: Compile Optimized GKI Kernel (Full LTO Mode)
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
+          
           cd gki_kernel/common
+          
+          # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
+          
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -143,43 +184,38 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
+          
+          # CONTROLE DE MEMÓRIA PARA O FULL LTO
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
+          
           ccache -s
+          
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
+          
           ccache -s
 
-      - name: Patch Kernel Image for KPM
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
-          curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
-          chmod +x patch_linux
-          ./patch_linux
-          if [ -f "oImage" ]; then
-            rm -f Image
-            mv oImage Image
-            echo "Patch KPM aplicado com sucesso na Image!"
-          else
-            echo "Erro critico: oImage nao foi gerado pelo patch_linux."
-            exit 1
-          fi
-          rm -f patch_linux
-
-      - name: Package AnyKernel3 Stock Repack and Manager APK
+      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
+        env:
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
+
+          # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
+          
+          # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + ReSukiSU Multi-Manager + KPM)
+          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + Battery Optimized)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -212,53 +248,74 @@ jobs:
           write_boot;
           EOF
 
+          # 3. Compacta o pacote AnyKernel3
           cd AnyKernel3
           zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
           cd ..
 
+          # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
           if [ -f "boot.zip" ]; then
             echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
+
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
               MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
               curl -fL -o magisk.apk "$MAGISK_URL"
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
+
               ROOT_DIR="$(pwd)"
               mkdir -p boot_repack && cd boot_repack
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
+
+              # Substitui o kernel stock pelo Image recém-compilado
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
+
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
               echo "Zeus-Kernel-boot.img gerado com sucesso!"
+            else
+              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
+          else
+            echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          RESUKISU_APK_URL=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          if [ -n "$RESUKISU_APK_URL" ] && [ "$RESUKISU_APK_URL" != "null" ]; then
-            curl -fL -o ReSukiSU-Manager.apk "$RESUKISU_APK_URL"
+          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
+          echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
+          KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          
+          if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
+            curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
+            echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
+          else
+            echo "Aviso: Não foi possível obter o APK oficial do KernelSU para a tag ${KSU_TAG}."
           fi
 
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
           TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ReSukiSU Multi-Manager + KPM)"
+          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
           FILES="Zeus-Kernel-Anykernel.zip"
+
           if [ -f "Zeus-Kernel-boot.img" ]; then
             FILES="$FILES Zeus-Kernel-boot.img"
           fi
-          if [ -f "ReSukiSU-Manager.apk" ]; then
-            FILES="$FILES ReSukiSU-Manager.apk"
+
+          if [ -f "KernelSU-Official-Manager.apk" ]; then
+            FILES="$FILES KernelSU-Official-Manager.apk"
           fi
+
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --target main --title "$TITLE" --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU Multi-Manager, KPM nativo (patch_linux) e WireGuard para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO + Battery Optimized) com KernelSU oficial estável (${KSU_TAG}), M-GLRU, ZRAM ZSTD e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
