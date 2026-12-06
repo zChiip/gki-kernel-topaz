@@ -72,7 +72,7 @@ jobs:
           fi
           echo "Arquivo de assinatura encontrado: $APK_SIGN_FILE"
 
-          cat << 'PYEOF' > /tmp/inject_ksunext.py
+          python3 - "$APK_SIGN_FILE" << 'PYEOF'
           import sys, struct, hashlib, urllib.request, json, re
 
           apk_sign_path = sys.argv[1]
@@ -88,7 +88,7 @@ jobs:
           def extract_v2_sig(apk_url):
               print(f"Baixando APK: {apk_url}")
               apk_data = urllib.request.urlopen(urllib.request.Request(apk_url, headers={"User-Agent": "Mozilla/5.0"})).read()
-              eocd_offset = apk_data.rfind(b"\x50\x4b\x05\x06")
+              eocd_offset = apk_data.rfind(b"PK")
               cd_offset = struct.unpack_from("<I", apk_data, eocd_offset + 16)[0]
               if apk_data[cd_offset - 16 : cd_offset] != b"APK Sig Block 42":
                   raise RuntimeError("APK Sig Block 42 nao encontrado")
@@ -136,10 +136,6 @@ jobs:
           print(f"Sucesso: {len(extra_checks)} assinaturas do KernelSU-Next injetadas!")
           PYEOF
 
-          sed -i 's/^          //' /tmp/inject_ksunext.py
-          python3 /tmp/inject_ksunext.py "$APK_SIGN_FILE"
-          rm -f /tmp/inject_ksunext.py
-
       - name: Gerar Fragmento zchip_optimize.fragment
         run: |
           cd gki_kernel/common
@@ -147,22 +143,19 @@ jobs:
           cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
-
-          # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
+          CONFIG_KSU=y
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          CONFIG_KPM=y
           CONFIG_MSM_KGSL=y
           CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
-
-          # 2. DESEMPENHO DE CPU E AGENDADORES
           CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
-
-          # 3. MULTITAREFA & ZRAM (OTIMIZADO ZSTD/LZ4)
           CONFIG_ZRAM=y
           CONFIG_ZSMALLOC=y
           CONFIG_ZRAM_WRITEBACK=y
@@ -172,37 +165,22 @@ jobs:
           CONFIG_CRYPTO_LZ4HC=y
           CONFIG_CRYPTO_ZSTD=y
           CONFIG_ZRAM_DEF_COMP_LZ4=y
-
-          # 4. OTIMIZACOES DE ARMAZENAMENTO / IO-URING & F2FS
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
           CONFIG_FS_SYNC=y
           CONFIG_SYNC_FILE=y
           CONFIG_PROFILING=y
-
-          # 5. OTIMIZACOES DE REDE E WIREGUARD NATIVO
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
-
-          # 6. FUSE-BPF (ACELERACAO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
-
-          # 7. SEGURANCA E PROTECAO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
-
-          # 8. RESUKISU MULTI-MANAGER & KPM NATIVO
-          CONFIG_KSU=y
-          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
-          CONFIG_KPM=y
-
-          # 9. ATIVACAO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -215,13 +193,10 @@ jobs:
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
-          
           cd gki_kernel/common
-          
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -231,12 +206,10 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-          
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
-          
           ccache -s
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
@@ -250,20 +223,18 @@ jobs:
           if [ -f "oImage" ]; then
             rm -f Image
             mv oImage Image
-            echo "Patch KPM aplicado com sucesso na Image!"
+            echo "KPM patch_linux aplicado com sucesso na Image!"
           else
-            echo "Erro critico: patch_linux nao gerou oImage."
+            echo "Erro critico: oImage nao foi gerado pelo patch_linux."
             exit 1
           fi
 
-      - name: Package AnyKernel3, Stock Repack and Download ReSukiSU APK
+      - name: Package AnyKernel3 Stock Repack and Download ReSukiSU APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
-
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
-          
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
@@ -308,40 +279,28 @@ jobs:
           cd ..
 
           if [ -f "boot.zip" ]; then
-            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
-
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
               MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
               curl -fL -o magisk.apk "$MAGISK_URL"
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
-
               ROOT_DIR="$(pwd)"
               mkdir -p boot_repack && cd boot_repack
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
-
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
               ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
               cd "$ROOT_DIR"
-
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
-              echo "Zeus-Kernel-boot.img gerado com sucesso!"
-            else
-              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
-          else
-            echo "Aviso: boot.zip nao encontrado na raiz do repositorio."
           fi
 
-          echo "Baixando o APK oficial do ReSukiSU..."
           RESUKISU_APK_URL=$(curl -s "https://api.github.com/repos/ReSukiSU/ReSukiSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$RESUKISU_APK_URL" ] && [ "$RESUKISU_APK_URL" != "null" ]; then
             curl -fL -o ReSukiSU-Manager.apk "$RESUKISU_APK_URL"
-            echo "ReSukiSU-Manager.apk baixado com sucesso!"
           fi
 
       - name: Publish to GitHub Release
@@ -349,20 +308,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
+          TAG_NAME="zeus-gki-5.15-resukisu-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - ReSukiSU Multi-Manager + KPM)"
           FILES="Zeus-Kernel-Anykernel.zip"
-
-          if [ -f "Zeus-Kernel-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-boot.img"
-          fi
-
-          if [ -f "ReSukiSU-Manager.apk" ]; then
-            FILES="$FILES ReSukiSU-Manager.apk"
-          fi
+          [ -f "Zeus-Kernel-boot.img" ] && FILES="$FILES Zeus-Kernel-boot.img"
+          [ -f "ReSukiSU-Manager.apk" ] && FILES="$FILES ReSukiSU-Manager.apk"
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU Multi-Manager, assinaturas KernelSU-Next, KPM nativo e WireGuard para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target "${{ github.ref_name }}"               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU Multi-Manager (KernelSU Oficial, ReSukiSU, SukiSU-Nova, RKSU, MKSU e assinaturas KernelSU-Next), KPM integrado e WireGuard para Redmi Note 12 (tapas/topaz)."
           fi
