@@ -50,7 +50,7 @@ jobs:
             SUKISU_TAG=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases" | jq -r '.[0].tag_name // empty')
           fi
           if [ -z "$SUKISU_TAG" ] || [ "$SUKISU_TAG" = "null" ]; then
-            echo "Erro crítico: Não foi possível detectar a tag do SukiSU-Nova."
+            echo "Erro critico: Nao foi possivel detectar a tag do SukiSU-Nova."
             exit 1
           fi
           echo "Tag detectada do SukiSU-Nova: ${SUKISU_TAG}"
@@ -103,7 +103,7 @@ jobs:
           fi
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro crítico: Falha ao injetar o SukiSU-Nova (${SUKISU_TAG})."
+            echo "Erro critico: Falha ao injetar o SukiSU-Nova (${SUKISU_TAG})."
             exit 1
           fi
           echo "SukiSU-Nova (${SUKISU_TAG}) injetado com sucesso!"
@@ -117,13 +117,11 @@ jobs:
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
           CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
 
-          # 2. DESEMPENHO DE CPU E AGENDADORES
           CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
           CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
           CONFIG_NET_SCH_FQ_CODEL=y
@@ -131,7 +129,6 @@ jobs:
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
 
-          # 3. MULTITAREFA & ZRAM (OTIMIZADO ZSTD/LZ4)
           CONFIG_ZRAM=y
           CONFIG_ZSMALLOC=y
           CONFIG_ZRAM_WRITEBACK=y
@@ -142,7 +139,6 @@ jobs:
           CONFIG_CRYPTO_ZSTD=y
           CONFIG_ZRAM_DEF_COMP_LZ4=y
 
-          # 4. OTIMIZAÇÕES DE ARMAZENAMENTO / IO-URING & F2FS
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
@@ -150,23 +146,19 @@ jobs:
           CONFIG_SYNC_FILE=y
           CONFIG_PROFILING=y
 
-          # 5. OTIMIZAÇÕES DE REDE E WIREGUARD NATIVO
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
 
-          # 6. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
-          # 7. SEGURANÇA E PROTEÇÃO DE BASEBAND
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
 
-          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -201,28 +193,11 @@ jobs:
 
           cd "$GITHUB_WORKSPACE/gki_kernel/common"
 
-          echo '#!/bin/sh' > scripts/setlocalversion
-          echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
+          printf '#!/bin/sh\necho "-Zeus-Kernel"\n' > scripts/setlocalversion
           chmod +x scripts/setlocalversion
 
           cd "$GITHUB_WORKSPACE/gki_kernel"
-          python3 -c '
-from pathlib import Path
-for p in Path("build").rglob("*.sh"):
-    txt = p.read_text(errors="ignore")
-    if "savedefconfig does not match" in txt:
-        lines = txt.splitlines()
-        out = []
-        armed = False
-        for line in lines:
-            if "savedefconfig does not match" in line:
-                armed = True
-            elif armed and "return 1" in line:
-                line = line.replace("return 1", "# return 1")
-                armed = False
-            out.append(line)
-        p.write_text("\n".join(out) + "\n")
-'
+          find build -type f -name "*.sh" -exec sed -i '/savedefconfig does not match/,/return 1/ s/return 1/# return 1/' {} + 2>/dev/null || true
 
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -251,7 +226,7 @@ for p in Path("build").rglob("*.sh"):
           cd "$GITHUB_WORKSPACE"
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
 
           cat << 'EOF' > AnyKernel3/anykernel.sh
@@ -324,7 +299,7 @@ for p in Path("build").rglob("*.sh"):
               echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
           else
-            echo "Aviso: boot.zip não encontrado na raiz do repositório."
+            echo "Aviso: boot.zip nao encontrado na raiz do repositorio."
           fi
 
           echo "Baixando o APK do SukiSU-Nova (${SUKISU_TAG})..."
@@ -338,7 +313,7 @@ for p in Path("build").rglob("*.sh"):
             curl -fL -o SukiSU-Nova-Manager.apk "$SUKISU_APK_URL"
             echo "APK do SukiSU-Nova (${SUKISU_TAG}) baixado com sucesso!"
           else
-            echo "Aviso: Não foi possível obter o APK do SukiSU-Nova para a tag ${SUKISU_TAG}."
+            echo "Aviso: Nao foi possivel obter o APK do SukiSU-Nova para a tag ${SUKISU_TAG}."
           fi
 
       - name: Publish to GitHub Release
