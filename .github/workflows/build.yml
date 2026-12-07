@@ -1,4 +1,4 @@
-name: Build Optimized GKI 5.15 KernelSU + WireGuard
+name: Build Zeus GKI 5.15 ReSukiSU SUSFS KPM
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Free Disk Space & Setup Swap (24GB)
+      - name: Free Disk Space and Setup Swap 24GB
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /opt/ghc
@@ -22,11 +22,8 @@ jobs:
           sudo rm -rf /opt/android
           sudo apt-get clean
           sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
-          
           sudo swapoff -a || true
           sudo rm -f /swapfile
-          
-          # Configura 24GB de Swap (24576 MB) - Folga ideal para o LTO e compilação
           sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
           sudo chmod 600 /swapfile
           sudo mkswap /swapfile
@@ -34,76 +31,73 @@ jobs:
           free -h
           df -h
 
-      - name: Setup Build Environment & Dependencies
+      - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
-
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip patch
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
-
-      - name: Resolve Latest Stable KernelSU Tag
-        id: ksu
-        run: |
-          KSU_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
-          if [ -z "$KSU_TAG" ] || [ "$KSU_TAG" = "null" ]; then
-            echo "Erro crítico: Não foi possível detectar a tag estável mais recente do KernelSU."
-            exit 1
-          fi
-          echo "Tag estável detectada: ${KSU_TAG}"
-          echo "tag=${KSU_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Ccache
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-${{ github.run_id }}
+          key: ccache-gki-5.15-resukisu-susfs-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-ksu-${{ steps.ksu.outputs.tag }}-
-            ccache-gki-5.15-ksu-
+            ccache-gki-5.15-resukisu-susfs-
             ccache-gki-5.15-
 
-      - name: Sync AOSP Common Kernel 5.15 (Base Android 13)
+      - name: Sync AOSP Common Kernel 5.15 Base Android 13
         run: |
           mkdir -p gki_kernel && cd gki_kernel
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Official Stable KernelSU
-        env:
-          KSU_TAG: ${{ steps.ksu.outputs.tag }}
+      - name: Inject ReSukiSU BakaSU and SUSFS Patches
         run: |
           cd gki_kernel/common
-          
-          # Remove vestígios antigos caso existam
-          rm -rf KernelSU drivers/kernelsu
+          rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # Injeta a última release estável oficial do KernelSU
-          curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/${KSU_TAG}/kernel/setup.sh" | bash -s "${KSU_TAG}"
+          curl -fLSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro crítico: Falha ao injetar o KernelSU ${KSU_TAG}."
+            echo "Erro critico: Falha ao injetar ReSukiSU / BakaSU."
             exit 1
           fi
-          echo "KernelSU estável oficial (${KSU_TAG}) injetado com sucesso!"
 
-      - name: Gerar Fragmento zchip_optimize.fragment
+          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+          patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+          rm -rf susfs4ksu
+
+          echo "ReSukiSU + SUSFS injetados com sucesso!"
+
+      - name: Generate zchip_optimize.fragment
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
-          
+
           cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. ECONOMIA DE BATERIA & AGENDAMENTO EFICIENTE
-          CONFIG_HZ_250=y
-          CONFIG_HZ=250
-          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
-          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-          # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
-          # CONFIG_PROFILING is not set
+          # 1. RESUKISU MULTI-MANAGER, KPM E SUSFS
+          CONFIG_KSU=y
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          CONFIG_KSU_DYNAMIC_MANAGER_SIGN=y
+          CONFIG_KPM=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
 
           # 2. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
@@ -111,7 +105,19 @@ jobs:
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
 
-          # 3. GERENCIAMENTO DE MEMÓRIA M-GLRU & ZRAM (ZSTD)
+          # 3. ECONOMIA DE BATERIA, HZ=250 & AGENDADORES
+          CONFIG_HZ_250=y
+          CONFIG_HZ=250
+          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
+          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+          # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
+          # CONFIG_PROFILING is not set
+          CONFIG_NET_SCH_FQ_CODEL=y
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+
+          # 4. MEMORIA M-GLRU & ZRAM ZSTD
           CONFIG_LRU_GEN=y
           CONFIG_LRU_GEN_ENABLED=y
           CONFIG_ZRAM=y
@@ -123,7 +129,7 @@ jobs:
           CONFIG_CRYPTO_ZSTD=y
           CONFIG_ZRAM_DEF_COMP_ZSTD=y
 
-          # 4. ARMAZENAMENTO, IO-URING, F2FS & OTG (EXFAT/NTFS3/CIFS)
+          # 5. ARMAZENAMENTO, OTG & SISTEMAS DE ARQUIVOS
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
@@ -131,30 +137,21 @@ jobs:
           CONFIG_SYNC_FILE=y
           CONFIG_EXFAT_FS=y
           CONFIG_NTFS3_FS=y
-          CONFIG_NTFS3_LZX_XPRESS=y
           CONFIG_CIFS=y
 
-          # 5. OTIMIZAÇÕES DE REDE (TCP BBR + WIREGUARD NATIVO)
-          CONFIG_NET_SCH_FQ_CODEL=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
+          # 6. REDE, WIREGUARD NATIVO & FUSE-BPF
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
-
-          # 6. FUSE-BPF (ACELERAÇÃO DE ARMAZENAMENTO / SDCARD)
           CONFIG_BPF_SYSCALL=y
           CONFIG_NET_CLS_BPF=y
           CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
-          # 7. SEGURANÇA E PROTEÇÃO DE BASEBAND
+          # 7. SEGURANCA & FULL LTO
           CONFIG_SECCOMP=y
           CONFIG_CMDLINE_PROTECT=y
-
-          # 8. ATIVAÇÃO DO FULL LTO
           CONFIG_LTO_CLANG_FULL=y
           # CONFIG_THINLTO is not set
           # CONFIG_LTO_CLANG_THIN is not set
@@ -162,19 +159,17 @@ jobs:
 
           echo "FRAGMENT_CONFIG=arch/arm64/configs/zchip_optimize.fragment" >> build.config.gki.aarch64
 
-      - name: Compile Optimized GKI Kernel (Full LTO Mode)
+      - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
-          
+
           cd gki_kernel/common
-          
-          # Força o setlocalversion a retornar estritamente a tag personalizada
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
-          
+
           cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
@@ -184,38 +179,46 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-          
-          # CONTROLE DE MEMÓRIA PARA O FULL LTO
+
           export LDFLAGS="-Wl,--threads=1"
           export KBUILD_LDFLAGS="-Wl,--threads=1"
           export LLVM_PARALLEL_LINK_JOBS=1
           export LLVM_PARALLEL_COMPILE_JOBS=2
-          
+
           ccache -s
-          
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
-          
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack & Download Official KernelSU APK
-        env:
-          KSU_TAG: ${{ steps.ksu.outputs.tag }}
+      - name: Patch Kernel Image for KPM
+        run: |
+          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
+          curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
+          chmod +x patch_linux
+          ./patch_linux
+          if [ -f "oImage" ]; then
+            rm -f Image
+            mv oImage Image
+            echo "Patch KPM aplicado com sucesso na Image!"
+          else
+            echo "Erro critico: patch_linux nao gerou oImage."
+            exit 1
+          fi
+
+      - name: Package AnyKernel3, Stock Repack and Download Manager APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          # 1. Clona AnyKernel3 e copia o Image final
           git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
-          
-          # 2. Escreve o anykernel.sh personalizado com split_boot para GKI / Virtual_AB
+
           cat << 'EOF' > AnyKernel3/anykernel.sh
           ### AnyKernel3 Ramdisk Mod Script
           ## osm0sis @ xda-developers
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.0 (Full LTO + Official KernelSU + Battery Optimized)
+          kernel.string=Zeus Kernel v3.1 (Full LTO + ReSukiSU + SUSFS + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -248,14 +251,11 @@ jobs:
           write_boot;
           EOF
 
-          # 3. Compacta o pacote AnyKernel3
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-Anykernel.zip" * -x .git README.md
+          zip -r9 "../Zeus-Kernel-ReSukiSU-SUSFS-Anykernel.zip" * -x .git README.md
           cd ..
 
-          # 4. Extrai boot.zip e faz o repack do boot.img stock com o novo núcleo via magiskboot
           if [ -f "boot.zip" ]; then
-            echo "Extraindo boot.zip e preparando magiskboot..."
             mkdir -p stock_extracted
             unzip -o boot.zip -d stock_extracted
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
@@ -270,52 +270,38 @@ jobs:
               mkdir -p boot_repack && cd boot_repack
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
-
-              # Substitui o kernel stock pelo Image recém-compilado
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-boot.img
+              ../magiskboot repack boot.img ../Zeus-Kernel-ReSukiSU-SUSFS-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
-              echo "Zeus-Kernel-boot.img gerado com sucesso!"
-            else
-              echo "Aviso: Nenhum arquivo .img encontrado dentro de boot.zip."
             fi
-          else
-            echo "Aviso: boot.zip não encontrado na raiz do repositório."
           fi
 
-          # 5. Baixa o APK oficial correspondente à mesma tag estável injetada no kernel
-          echo "Baixando o APK oficial do KernelSU (${KSU_TAG})..."
-          KSU_OFFICIAL_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          
-          if [ -n "$KSU_OFFICIAL_APK_URL" ] && [ "$KSU_OFFICIAL_APK_URL" != "null" ]; then
-            curl -fL -o KernelSU-Official-Manager.apk "$KSU_OFFICIAL_APK_URL"
-            echo "APK oficial do KernelSU (${KSU_TAG}) baixado com sucesso!"
-          else
-            echo "Aviso: Não foi possível obter o APK oficial do KernelSU para a tag ${KSU_TAG}."
+          MANAGER_URL=$(curl -s "https://api.github.com/repos/cctv18/ReSukiSU_CI/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          if [ -n "$MANAGER_URL" ] && [ "$MANAGER_URL" != "null" ]; then
+            curl -fL -o ReSukiSU-Manager.apk "$MANAGER_URL"
           fi
 
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          KSU_TAG: ${{ steps.ksu.outputs.tag }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 (Build #${{ github.run_number }} - KernelSU ${KSU_TAG})"
-          FILES="Zeus-Kernel-Anykernel.zip"
+          TAG_NAME="zeus-gki-5.15-resukisu-run-${{ github.run_number }}"
+          TITLE="Zeus Kernel GKI 5.15 ReSukiSU + SUSFS + KPM (Build #${{ github.run_number }})"
+          FILES="Zeus-Kernel-ReSukiSU-SUSFS-Anykernel.zip"
 
-          if [ -f "Zeus-Kernel-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-boot.img"
+          if [ -f "Zeus-Kernel-ReSukiSU-SUSFS-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-ReSukiSU-SUSFS-boot.img"
           fi
 
-          if [ -f "KernelSU-Official-Manager.apk" ]; then
-            FILES="$FILES KernelSU-Official-Manager.apk"
+          if [ -f "ReSukiSU-Manager.apk" ]; then
+            FILES="$FILES ReSukiSU-Manager.apk"
           fi
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO + Battery Optimized) com KernelSU oficial estável (${KSU_TAG}), M-GLRU, ZRAM ZSTD e WireGuard para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS, KPM nativo e otimizacoes de bateria/jogos para Redmi Note 12 (tapas/topaz)."
           fi
