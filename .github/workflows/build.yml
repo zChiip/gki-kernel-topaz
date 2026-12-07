@@ -1,4 +1,4 @@
-name: Build Zeus GKI 5.15 ReSukiSU SUSFS KPM
+name: Build Zeus GKI 5.15 Official KSU SUSFS
 
 on:
   workflow_dispatch:
@@ -43,9 +43,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-resukisu-susfs-${{ github.run_id }}
+          key: ccache-gki-5.15-ksu-susfs-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-resukisu-susfs-
+            ccache-gki-5.15-ksu-susfs-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 Base Android 13
@@ -54,27 +54,36 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject ReSukiSU BakaSU and SUSFS Patches
+      - name: Inject Official KernelSU and SUSFS Patches
         run: |
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Injeta a base limpa do ReSukiSU / BakaSU (branch main)
-          curl -fLSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
+          # 1. Injeta o KernelSU Oficial
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro critico: Falha ao injetar ReSukiSU / BakaSU."
+            echo "Erro critico: Falha ao injetar o KernelSU Oficial."
             exit 1
           fi
 
-          # 2. Clona e aplica os patches do SUSFS para gki-android13-5.15
+          # 2. Clona o susfs4ksu (branch gki-android13-5.15)
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
+
+          # 3. Aplica o patch do SUSFS no driver do KernelSU
+          KSU_DIR="KernelSU"
+          [ -d "drivers/kernelsu" ] && KSU_DIR="drivers/kernelsu"
+          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
+            patch -p1 -d "$KSU_DIR" --fuzz=3 < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
+          fi
+
+          # 4. Copia os fontes e aplica o patch do SUSFS no kernel Linux
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
           rm -rf susfs4ksu
 
-          echo "ReSukiSU + SUSFS injetados com sucesso!"
+          echo "KernelSU Oficial + SUSFS injetados com sucesso!"
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -85,11 +94,8 @@ jobs:
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. RESUKISU MULTI-MANAGER, KPM E SUSFS
+          # 1. KERNELSU OFICIAL & SUSFS COMPLETO
           CONFIG_KSU=y
-          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
-          CONFIG_KSU_DYNAMIC_MANAGER_SIGN=y
-          CONFIG_KPM=y
           CONFIG_KSU_SUSFS=y
           CONFIG_KSU_SUSFS_SUS_PATH=y
           CONFIG_KSU_SUSFS_SUS_MOUNT=y
@@ -107,7 +113,7 @@ jobs:
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
 
-          # 3. ECONOMIA DE BATERIA, HZ=250 & REDE (CAKE + BBR)
+          # 3. ECONOMIA DE BATERIA, HZ=250 & AGENDADORES
           CONFIG_HZ_250=y
           CONFIG_HZ=250
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
@@ -193,28 +199,7 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
 
-      - name: Patch Kernel Image for KPM (Commit 547ae94)
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
-          curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/547ae94/kpm/patch_linux" -o patch_linux
-          chmod +x patch_linux
-          ./patch_linux | tee patch.log
-
-          if [ ! -f "oImage" ]; then
-            echo "Erro critico: patch_linux nao gerou oImage."
-            exit 1
-          fi
-
-          if grep -q "kpimg version: 0$" patch.log; then
-            echo "Erro critico: kpimg version 0 detectado (patch vazio)."
-            exit 1
-          fi
-
-          rm -f Image
-          mv oImage Image
-          echo "Patch KPM valido aplicado com sucesso na Image!"
-
-      - name: Package AnyKernel3, Stock Repack and Download Manager APK
+      - name: Package AnyKernel3, Stock Repack and Download Official Manager
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
@@ -228,7 +213,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.2 (Full LTO + ReSukiSU + SUSFS + KPM)
+          kernel.string=Zeus Kernel v3.1 (Full LTO + Official KSU + SUSFS)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -262,7 +247,7 @@ jobs:
           EOF
 
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-ReSukiSU-SUSFS-KPM-Anykernel.zip" * -x .git README.md
+          zip -r9 "../Zeus-Kernel-KSU-SUSFS-Anykernel.zip" * -x .git README.md
           cd ..
 
           if [ -f "boot.zip" ]; then
@@ -281,17 +266,17 @@ jobs:
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-ReSukiSU-SUSFS-KPM-boot.img
+              ../magiskboot repack boot.img ../Zeus-Kernel-KSU-SUSFS-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
             fi
           fi
 
-          # Baixa o APK mais recente do ReSukiSU / BakaSU Manager
-          MANAGER_URL=$(curl -s "https://api.github.com/repos/cctv18/ReSukiSU_CI/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          if [ -n "$MANAGER_URL" ] && [ "$MANAGER_URL" != "null" ]; then
-            curl -fL -o ReSukiSU-Manager.apk "$MANAGER_URL"
+          # Baixa o APK oficial mais recente do KernelSU (tiann/KernelSU)
+          KSU_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
+            curl -fL -o KernelSU-Official-Manager.apk "$KSU_APK_URL"
           fi
 
       - name: Publish to GitHub Release
@@ -299,20 +284,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-resukisu-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 ReSukiSU + SUSFS + KPM (Build #${{ github.run_number }})"
-          FILES="Zeus-Kernel-ReSukiSU-SUSFS-KPM-Anykernel.zip"
+          TAG_NAME="zeus-gki-5.15-ksu-susfs-run-${{ github.run_number }}"
+          TITLE="Zeus Kernel GKI 5.15 Official KSU + SUSFS (Build #${{ github.run_number }})"
+          FILES="Zeus-Kernel-KSU-SUSFS-Anykernel.zip"
 
-          if [ -f "Zeus-Kernel-ReSukiSU-SUSFS-KPM-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-ReSukiSU-SUSFS-KPM-boot.img"
+          if [ -f "Zeus-Kernel-KSU-SUSFS-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-KSU-SUSFS-boot.img"
           fi
 
-          if [ -f "ReSukiSU-Manager.apk" ]; then
-            FILES="$FILES ReSukiSU-Manager.apk"
+          if [ -f "KernelSU-Official-Manager.apk" ]; then
+            FILES="$FILES KernelSU-Official-Manager.apk"
           fi
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS, KPM (commit 547ae94) e otimizacoes de bateria/jogos/rede para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU Oficial, SUSFS completo e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
