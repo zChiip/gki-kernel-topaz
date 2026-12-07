@@ -34,7 +34,7 @@ jobs:
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip patch openssl
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip patch openssl apksigner
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
@@ -43,9 +43,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-multimgr-${{ github.run_id }}
+          key: ccache-gki-5.15-multimanager-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-multimgr-
+            ccache-gki-5.15-multimanager-
+            ccache-gki-5.15-resukisu-susfs-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 Base Android 13
@@ -56,105 +57,85 @@ jobs:
 
       - name: Inject ReSukiSU BakaSU, SUSFS and Sync Latest Stable Signatures
         run: |
+          cd $GITHUB_WORKSPACE
+          mkdir -p latest_apks
+          SIG_FILE="$GITHUB_WORKSPACE/Manager-Signatures.txt"
+          echo "=== Zeus Kernel Multi-Manager Stable Signatures ===" > "$SIG_FILE"
+          echo "Build Date: $(date -u)" >> "$SIG_FILE"
+          echo "" >> "$SIG_FILE"
+
+          extract_sig() {
+            local LABEL="$1"
+            local REPO="$2"
+            local OUT_APK="$3"
+            local URL
+            URL=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+            if [ -n "$URL" ] && [ "$URL" != "null" ]; then
+              curl -fL -s -o "$OUT_APK" "$URL"
+              if [ -s "$OUT_APK" ]; then
+                local INFO
+                INFO=$(apksigner verify --print-certs "$OUT_APK" 2>/dev/null || true)
+                local SHA256
+                SHA256=$(echo "$INFO" | grep -m1 "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}')
+                local DER_HEX
+                DER_HEX=$(unzip -p "$OUT_APK" 'META-INF/*.RSA' 'META-INF/*.EC' 2>/dev/null | openssl pkcs7 -inform DER -print_certs 2>/dev/null | openssl x509 -outform DER 2>/dev/null | xxd -p -c 99999 || true)
+                local SIZE_HEX=""
+                if [ -n "$DER_HEX" ]; then
+                  local BYTE_LEN=$(( ${#DER_HEX} / 2 ))
+                  SIZE_HEX=$(printf "0x%x" "$BYTE_LEN")
+                fi
+                echo "[$LABEL] ($REPO)" >> "$SIG_FILE"
+                echo "  URL: $URL" >> "$SIG_FILE"
+                echo "  SHA256: ${SHA256:-N/A}" >> "$SIG_FILE"
+                echo "  CERT_SIZE: ${SIZE_HEX:-N/A}" >> "$SIG_FILE"
+                echo "" >> "$SIG_FILE"
+              fi
+            fi
+          }
+
+          extract_sig "KernelSU Official" "tiann/KernelSU" "latest_apks/KernelSU-Official.apk"
+          extract_sig "ReSukiSU / BakaSU" "cctv18/ReSukiSU_CI" "latest_apks/ReSukiSU-Manager.apk"
+          extract_sig "SukiSU-Nova" "SukiSU-Nova/SukiSU-Nova" "latest_apks/SukiSU-Nova.apk"
+          extract_sig "KernelSU-Next" "KernelSU-Next/KernelSU-Next" "latest_apks/KernelSU-Next.apk"
+          extract_sig "RKSU" "rsuntk/KernelSU" "latest_apks/RKSU.apk"
+          extract_sig "MKSU" "5ec1cff/KernelSU" "latest_apks/MKSU.apk"
+
+          cat "$SIG_FILE"
+
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Injeta a base limpa do ReSukiSU / BakaSU (Multi-Manager + SUSFS + KPM)
+          # 1. Injeta ReSukiSU / BakaSU (branch main)
           curl -fLSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
-          if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
+          KSU_DIR="KernelSU"
+          [ -d "drivers/kernelsu" ] && KSU_DIR="drivers/kernelsu"
+
+          if [ ! -d "$KSU_DIR" ]; then
             echo "Erro critico: Falha ao injetar ReSukiSU / BakaSU."
             exit 1
           fi
 
-          # 2. Aplica os patches completos do SUSFS (gki-android13-5.15)
+          # Atualiza defines de assinatura do SukiSU / KSU caso existam no header
+          SUKISU_SHA=$(grep -A3 '\[SukiSU-Nova\]' "$SIG_FILE" | grep 'SHA256:' | awk '{print $2}')
+          SUKISU_SIZE=$(grep -A3 '\[SukiSU-Nova\]' "$SIG_FILE" | grep 'CERT_SIZE:' | awk '{print $2}')
+          if [ -n "$SUKISU_SHA" ] && [ "$SUKISU_SHA" != "N/A" ] && [ -n "$SUKISU_SIZE" ] && [ "$SUKISU_SIZE" != "N/A" ]; then
+            for HFILE in $(find "$KSU_DIR" -name "*.h" -o -name "*.c"); do
+              if grep -q "SUKISU_EXPECTED_SIZE" "$HFILE"; then
+                sed -i "s/#define SUKISU_EXPECTED_SIZE.*/#define SUKISU_EXPECTED_SIZE $SUKISU_SIZE/" "$HFILE"
+                sed -i "s/#define SUKISU_EXPECTED_HASH.*/#define SUKISU_EXPECTED_HASH "$SUKISU_SHA"/" "$HFILE"
+              fi
+            done
+          fi
+
+          # 2. Clona e aplica os patches do SUSFS para gki-android13-5.15
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
           rm -rf susfs4ksu
 
-          # 3. Extrai assinaturas das ultimas releases estaveis dos gerenciadores (sem modificar structs C)
-          mkdir -p /tmp/mgr_apks && cd /tmp/mgr_apks
-
-          get_latest_apk() {
-            REPO="$1"
-            OUT="$2"
-            URL=$(curl -s "https://api.github.com/repos/$REPO/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-            if [ -z "$URL" ] || [ "$URL" = "null" ]; then
-              URL=$(curl -s "https://api.github.com/repos/$REPO/releases" | jq -r '.[0].assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-            fi
-            if [ -n "$URL" ] && [ "$URL" != "null" ]; then
-              curl -fL -s -o "$OUT" "$URL"
-            fi
-          }
-
-          get_latest_apk "tiann/KernelSU" "ksu_official.apk"
-          get_latest_apk "SukiSU-Nova/SukiSU-Nova" "sukisu_nova.apk"
-          get_latest_apk "KernelSU-Next/KernelSU-Next" "ksunext.apk"
-          get_latest_apk "rsuntk/KernelSU" "rksu.apk"
-          get_latest_apk "5ec1cff/KernelSU" "mksu.apk"
-          get_latest_apk "cctv18/ReSukiSU_CI" "resukisu.apk"
-
-          python3 - << 'PYEOF'
-          import glob, zipfile, subprocess, os, re
-
-          apks = sorted(glob.glob("/tmp/mgr_apks/*.apk"))
-          extracted = []
-
-          for apk in apks:
-              try:
-                  with zipfile.ZipFile(apk, 'r') as z:
-                      certs = [n for n in z.namelist() if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC"))]
-                      if not certs:
-                          continue
-                      cert_data = z.read(certs[0])
-                      p = subprocess.run(
-                          ["openssl", "pkcs7", "-inform", "DER", "-print_certs", "-outform", "PEM"],
-                          input=cert_data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-                      )
-                      p2 = subprocess.run(
-                          ["openssl", "x509", "-outform", "DER"],
-                          input=p.stdout, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-                      )
-                      der = p2.stdout
-                      if der:
-                          import hashlib
-                          size = f"0x{len(der):x}"
-                          sha = hashlib.sha256(der).hexdigest()
-                          name = os.path.basename(apk).replace(".apk", "")
-                          extracted.append((name, size, sha))
-                          print(f"[Sign Sync] {name}: size={size}, sha256={sha}")
-              except Exception as e:
-                  print(f"[Sign Sync] Ignorado {apk}: {e}")
-
-          # Salva resumo das assinaturas para referencia na Release
-          with open("/tmp/mgr_apks/signatures_summary.txt", "w") as out:
-              for name, size, sha in extracted:
-                  out.write(f"{name}: size={size} sha256={sha}\n")
-
-          # Atualiza hashes existentes no apk_sign.c / manager_sign.h se houver correspondencia de estrutura segura
-          ksu_root = "/home/runner/work"
-          for root, _, files in os.walk("."):
-              for fn in files:
-                  if fn in ("apk_sign.c", "manager_sign.h"):
-                      fpath = os.path.join(root, fn)
-                      txt = open(fpath, "r", encoding="utf-8", errors="ignore").read()
-                      orig = txt
-                      # Atualiza KOWSU / SukiSU-Nova se a macro existir no arquivo
-                      for name, size, sha in extracted:
-                          if name == "sukisu_nova":
-                              txt = re.sub(r'(#define\s+EXPECTED_SIZE_KOWSU\s+)0x[0-9a-fA-F]+', rf'\g<1>{size}', txt)
-                              txt = re.sub(r'(#define\s+EXPECTED_HASH_KOWSU\s+)"[0-9a-fA-F]{64}"', rf'\g<1>"{sha}"', txt)
-                          elif name == "ksu_official":
-                              txt = re.sub(r'(#define\s+EXPECTED_SIZE\s+)0x[0-9a-fA-F]+', rf'\g<1>{size}', txt)
-                              txt = re.sub(r'(#define\s+EXPECTED_HASH\s+)"[0-9a-fA-F]{64}"', rf'\g<1>"{sha}"', txt)
-                      if txt != orig:
-                          open(fpath, "w", encoding="utf-8").write(txt)
-                          print(f"[Sign Sync] Atualizado com seguranca: {fpath}")
-          PYEOF
-
-          cd $GITHUB_WORKSPACE/gki_kernel/common
+          echo "ReSukiSU + SUSFS + Signatures sincronizados com sucesso!"
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -165,7 +146,7 @@ jobs:
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. MULTI-MANAGER, KPM NATIVO E SUSFS COMPLETO
+          # 1. RESUKISU MULTI-MANAGER, KPM E SUSFS
           CONFIG_KSU=y
           CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
           CONFIG_KSU_DYNAMIC_MANAGER_SIGN=y
@@ -187,7 +168,7 @@ jobs:
           # CONFIG_MSM_KGSL_TRACE is not set
           CONFIG_KGSL_RECLAIM_ON_FREE=y
 
-          # 3. ECONOMIA DE BATERIA, HZ=250 & REDE (BBR + CAKE)
+          # 3. ECONOMIA DE BATERIA, HZ=250 & AGENDADORES
           CONFIG_HZ_250=y
           CONFIG_HZ=250
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
@@ -223,7 +204,7 @@ jobs:
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
 
-          # 6. WIREGUARD NATIVO & FUSE-BPF
+          # 6. REDE, WIREGUARD NATIVO & FUSE-BPF
           CONFIG_WIREGUARD=y
           CONFIG_NET_CLS_ACT=y
           CONFIG_NET_SCH_INGRESS=y
@@ -281,7 +262,7 @@ jobs:
           ./patch_linux | tee patch.log
 
           if grep -q "kpimg version: 0$" patch.log; then
-            echo "Erro critico: patch_linux gerou kpimg vazio (version: 0). Abortando para evitar bootloop!"
+            echo "Erro critico: patch_linux gerou kpimg version 0 (vazio)."
             exit 1
           fi
 
@@ -294,7 +275,7 @@ jobs:
             exit 1
           fi
 
-      - name: Package AnyKernel3, Stock Repack and Collect Latest Stable Managers
+      - name: Package AnyKernel3 and Stock Repack
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
@@ -342,7 +323,7 @@ jobs:
           EOF
 
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-MultiManager-SUSFS-KPM-Anykernel.zip" * -x .git README.md
+          zip -r9 "../Zeus-Kernel-MultiManager-SUSFS-Anykernel.zip" * -x .git README.md
           cd ..
 
           if [ -f "boot.zip" ]; then
@@ -361,30 +342,24 @@ jobs:
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-MultiManager-SUSFS-KPM-boot.img
+              ../magiskboot repack boot.img ../Zeus-Kernel-MultiManager-SUSFS-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
             fi
           fi
 
-          # Copia os APKs estaveis baixados para anexar na Release
-          cp /tmp/mgr_apks/ksu_official.apk ./KernelSU-Official-Latest.apk 2>/dev/null || true
-          cp /tmp/mgr_apks/resukisu.apk ./ReSukiSU-Manager-Latest.apk 2>/dev/null || true
-          cp /tmp/mgr_apks/sukisu_nova.apk ./SukiSU-Nova-Latest.apk 2>/dev/null || true
-          cp /tmp/mgr_apks/signatures_summary.txt ./Manager-Signatures.txt 2>/dev/null || true
-
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-multimgr-run-${{ github.run_number }}"
+          TAG_NAME="zeus-gki-5.15-multimanager-run-${{ github.run_number }}"
           TITLE="Zeus Kernel GKI 5.15 Multi-Manager + SUSFS + KPM (Build #${{ github.run_number }})"
-          FILES="Zeus-Kernel-MultiManager-SUSFS-KPM-Anykernel.zip"
+          FILES=""
 
-          for f in Zeus-Kernel-MultiManager-SUSFS-KPM-boot.img KernelSU-Official-Latest.apk ReSukiSU-Manager-Latest.apk SukiSU-Nova-Latest.apk Manager-Signatures.txt; do
-            if [ -f "$f" ]; then
+          for f in Zeus-Kernel-MultiManager-SUSFS-Anykernel.zip                    Zeus-Kernel-MultiManager-SUSFS-boot.img                    Manager-Signatures.txt                    latest_apks/*.apk; do
+            if [ -s "$f" ]; then
               FILES="$FILES $f"
             fi
           done
@@ -392,5 +367,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS completo, KPM validado e assinaturas sincronizadas com as ultimas releases estaveis para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS completo, KPM validado (547ae94) e otimizacoes de bateria, jogos e rede para Redmi Note 12 (tapas/topaz)."
           fi
