@@ -59,6 +59,7 @@ jobs:
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
+          # 1. Injeta a base limpa do ReSukiSU / BakaSU (branch main)
           curl -fLSs "https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh" | bash -s main
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
@@ -66,6 +67,7 @@ jobs:
             exit 1
           fi
 
+          # 2. Clona e aplica os patches do SUSFS para gki-android13-5.15
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
@@ -83,7 +85,7 @@ jobs:
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. RESUKISU MULTI-MANAGER, KPM E SUSFS
+          # 1. RESUKISU MULTI-MANAGER, KPM NATIVO E SUSFS
           CONFIG_KSU=y
           CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
           CONFIG_KSU_DYNAMIC_MANAGER_SIGN=y
@@ -112,14 +114,25 @@ jobs:
           CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
           # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
           # CONFIG_PROFILING is not set
+
+          # 4. REDE PARA JOGOS (PING/JITTER LONGA DISTANCIA), BBR & WIREGUARD
           CONFIG_NET_SCH_FQ_CODEL=y
+          CONFIG_NET_SCH_CAKE=y
+          CONFIG_DEFAULT_FQ_CODEL=y
           CONFIG_TCP_CONG_ADVANCED=y
           CONFIG_TCP_CONG_BBR=y
           CONFIG_DEFAULT_BBR=y
+          CONFIG_WIREGUARD=y
+          CONFIG_NET_CLS_ACT=y
+          CONFIG_NET_SCH_INGRESS=y
+          CONFIG_BPF_SYSCALL=y
+          CONFIG_NET_CLS_BPF=y
+          CONFIG_BPF_JIT=y
 
-          # 4. MEMORIA M-GLRU & ZRAM ZSTD
+          # 5. MEMORIA M-GLRU, COMPACTION & ZRAM LZ4 (BAIXA LATENCIA)
           CONFIG_LRU_GEN=y
           CONFIG_LRU_GEN_ENABLED=y
+          CONFIG_COMPACTION=y
           CONFIG_ZRAM=y
           CONFIG_ZSMALLOC=y
           CONFIG_ZRAM_WRITEBACK=y
@@ -127,9 +140,9 @@ jobs:
           CONFIG_CRYPTO_LZ4=y
           CONFIG_CRYPTO_LZ4HC=y
           CONFIG_CRYPTO_ZSTD=y
-          CONFIG_ZRAM_DEF_COMP_ZSTD=y
+          CONFIG_ZRAM_DEF_COMP_LZ4=y
 
-          # 5. ARMAZENAMENTO, OTG & SISTEMAS DE ARQUIVOS
+          # 6. ARMAZENAMENTO, OTG & SISTEMAS DE ARQUIVOS
           CONFIG_IO_URING=y
           CONFIG_F2FS_FS_COMPRESSION=y
           CONFIG_F2FS_UNFAIR_RW_SEM=y
@@ -138,14 +151,6 @@ jobs:
           CONFIG_EXFAT_FS=y
           CONFIG_NTFS3_FS=y
           CONFIG_CIFS=y
-
-          # 6. REDE, WIREGUARD NATIVO & FUSE-BPF
-          CONFIG_WIREGUARD=y
-          CONFIG_NET_CLS_ACT=y
-          CONFIG_NET_SCH_INGRESS=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_NET_CLS_BPF=y
-          CONFIG_BPF_JIT=y
           CONFIG_FUSE_FS=y
           CONFIG_FUSE_BPF=y
 
@@ -189,21 +194,6 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
 
-      - name: Patch Kernel Image for KPM
-        run: |
-          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
-          curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/main/kpm/patch_linux" -o patch_linux
-          chmod +x patch_linux
-          ./patch_linux
-          if [ -f "oImage" ]; then
-            rm -f Image
-            mv oImage Image
-            echo "Patch KPM aplicado com sucesso na Image!"
-          else
-            echo "Erro critico: patch_linux nao gerou oImage."
-            exit 1
-          fi
-
       - name: Package AnyKernel3, Stock Repack and Download Manager APK
         run: |
           cd $GITHUB_WORKSPACE
@@ -218,7 +208,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.1 (Full LTO + ReSukiSU + SUSFS + KPM)
+          kernel.string=Zeus Kernel v3.2 (Full LTO + ReSukiSU + SUSFS + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -278,6 +268,7 @@ jobs:
             fi
           fi
 
+          # Baixa o APK mais recente do ReSukiSU / BakaSU Manager
           MANAGER_URL=$(curl -s "https://api.github.com/repos/cctv18/ReSukiSU_CI/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$MANAGER_URL" ] && [ "$MANAGER_URL" != "null" ]; then
             curl -fL -o ReSukiSU-Manager.apk "$MANAGER_URL"
@@ -303,5 +294,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS, KPM nativo e otimizacoes de bateria/jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com ReSukiSU/BakaSU Multi-Manager, SUSFS, KPM nativo, CAKE + BBR, ZRAM LZ4 e otimizacoes de bateria/jogos para Redmi Note 12 (tapas/topaz)."
           fi
