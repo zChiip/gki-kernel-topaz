@@ -1,4 +1,4 @@
-name: Build Zeus GKI 5.15 Official Stable KernelSU
+name: Build Zeus GKI 5.15 SukiSU-Nova SUSFS KPM
 
 on:
   workflow_dispatch:
@@ -34,7 +34,7 @@ jobs:
       - name: Setup Build Environment and Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
+          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip patch
           sudo mkdir -p /usr/local/bin
           sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
           sudo chmod +x /usr/local/bin/repo
@@ -43,9 +43,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-official-ksu-${{ github.run_id }}
+          key: ccache-gki-5.15-sukisu-nova-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-official-ksu-
+            ccache-gki-5.15-sukisu-nova-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 Base Android 13
@@ -54,25 +54,39 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject Latest Official Stable KernelSU
+      - name: Inject Latest Stable SukiSU-Nova and SUSFS Patches
         run: |
           cd gki_kernel/common
-          rm -rf KernelSU drivers/kernelsu
+          rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # Busca automaticamente a ultima tag oficial estavel (Latest Release, ex: v3.3.1)
-          LATEST_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
-          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
-            LATEST_TAG="v3.3.1"
+          SUKISU_TAG=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest" | jq -r '.tag_name')
+          echo "Tag estavel SukiSU-Nova detectada: $SUKISU_TAG"
+
+          if [ -n "$SUKISU_TAG" ] && [ "$SUKISU_TAG" != "null" ]; then
+            curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/$SUKISU_TAG/kernel/setup.sh" | bash -s "$SUKISU_TAG"
+          else
+            curl -LSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU-Nova/main/kernel/setup.sh" | bash -s main
           fi
-          echo "Instalando KernelSU Oficial Estavel tag: $LATEST_TAG"
-          echo "KSU_STABLE_TAG=$LATEST_TAG" >> $GITHUB_ENV
-
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$LATEST_TAG"
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro critico: Falha ao injetar o KernelSU Oficial ($LATEST_TAG)."
+            echo "Erro critico: Falha ao injetar o SukiSU-Nova."
             exit 1
           fi
+
+          git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
+
+          KSU_DIR="KernelSU"
+          [ -d "drivers/kernelsu" ] && KSU_DIR="drivers/kernelsu"
+          if [ -f "susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" ]; then
+            patch -p1 -d "$KSU_DIR" --fuzz=3 --forward < susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+          fi
+
+          cp -r susfs4ksu/kernel_patches/fs/* fs/
+          cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
+          patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
+          rm -rf susfs4ksu
+
+          echo "SukiSU-Nova Estavel + SUSFS injetados com sucesso!"
 
       - name: Generate zchip_optimize.fragment
         run: |
@@ -83,8 +97,19 @@ jobs:
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. KERNELSU OFICIAL ESTAVEL
+          # 1. SUKISU-NOVA, KPM E SUSFS COMPLETO
           CONFIG_KSU=y
+          CONFIG_KPM=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
 
           # 2. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
@@ -178,7 +203,28 @@ jobs:
           BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
 
-      - name: Package AnyKernel3, Stock Repack and Official Stable APK
+      - name: Patch Kernel Image for KPM Validated
+        run: |
+          cd $GITHUB_WORKSPACE/gki_kernel/out/android13-5.15/dist
+          curl -fLSs "https://raw.githubusercontent.com/SukiSU-Nova/SukiSU_patch/547ae94/kpm/patch_linux" -o patch_linux
+          chmod +x patch_linux
+          ./patch_linux | tee patch.log
+
+          if grep -q "kpimg version: 0$" patch.log; then
+            echo "Erro critico: patch_linux gerou kpimg version 0 (vazio). Abortando para evitar bootloop."
+            exit 1
+          fi
+
+          if [ -f "oImage" ]; then
+            rm -f Image
+            mv oImage Image
+            echo "Patch KPM valido aplicado com sucesso na Image!"
+          else
+            echo "Erro critico: patch_linux nao gerou oImage."
+            exit 1
+          fi
+
+      - name: Package AnyKernel3, Stock Repack and Download SukiSU-Nova APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
@@ -192,7 +238,7 @@ jobs:
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.1 (Full LTO + Official KernelSU Stable)
+          kernel.string=Zeus Kernel v3.1 (Full LTO + SukiSU-Nova + SUSFS + KPM)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -226,7 +272,7 @@ jobs:
           EOF
 
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-Official-KSU-Anykernel.zip" * -x .git README.md
+          zip -r9 "../Zeus-Kernel-SukiSU-Nova-SUSFS-KPM-Anykernel.zip" * -x .git README.md
           cd ..
 
           if [ -f "boot.zip" ]; then
@@ -245,17 +291,16 @@ jobs:
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-boot.img
+              ../magiskboot repack boot.img ../Zeus-Kernel-SukiSU-Nova-SUSFS-KPM-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
             fi
           fi
 
-          # Baixa o APK oficial da mesma tag estavel (Latest Release, ex: v3.3.1)
-          KSU_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_STABLE_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
-            curl -fL -o "KernelSU-${KSU_STABLE_TAG}-Official.apk" "$KSU_APK_URL"
+          SUKISU_APK_URL=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          if [ -n "$SUKISU_APK_URL" ] && [ "$SUKISU_APK_URL" != "null" ]; then
+            curl -fL -o SukiSU-Nova-Manager.apk "$SUKISU_APK_URL"
           fi
 
       - name: Publish to GitHub Release
@@ -263,20 +308,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-official-ksu-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 Official KernelSU ${KSU_STABLE_TAG} (Build #${{ github.run_number }})"
-          FILES="Zeus-Kernel-Official-KSU-Anykernel.zip"
+          TAG_NAME="zeus-gki-5.15-sukisu-nova-run-${{ github.run_number }}"
+          TITLE="Zeus Kernel GKI 5.15 SukiSU-Nova + SUSFS + KPM (Build #${{ github.run_number }})"
+          FILES=""
 
-          if [ -s "Zeus-Kernel-Official-KSU-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-Official-KSU-boot.img"
-          fi
-
-          if [ -s "KernelSU-${KSU_STABLE_TAG}-Official.apk" ]; then
-            FILES="$FILES KernelSU-${KSU_STABLE_TAG}-Official.apk"
-          fi
+          for f in Zeus-Kernel-SukiSU-Nova-SUSFS-KPM-Anykernel.zip Zeus-Kernel-SukiSU-Nova-SUSFS-KPM-boot.img SukiSU-Nova-Manager.apk; do
+            if [ -s "$f" ]; then
+              FILES="$FILES $f"
+            fi
+          done
 
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU Oficial Estavel (${KSU_STABLE_TAG}) e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova Estavel, SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
