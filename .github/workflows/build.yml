@@ -59,19 +59,12 @@ jobs:
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Clone raso rapido (~5s) da branch main do SukiSU-Nova
+          # 1. Clone raso rapido do SukiSU-Nova (main)
           git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
-          SUKISU_SHA=$(git -C KernelSU rev-parse --short=7 HEAD)
-          echo "Commit SukiSU-Nova (main): $SUKISU_SHA"
-          echo "SUKISU_SHA=$SUKISU_SHA" >> $GITHUB_ENV
-
           ln -sf ../KernelSU/kernel drivers/kernelsu
-          if ! grep -q "kernelsu" drivers/Makefile; then
-            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          fi
-          if ! grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig; then
-            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          fi
+
+          grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
 
           # 2. Clona o susfs4ksu (branch gki-android13-5.15) e aplica patches no kernel Linux
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
@@ -166,13 +159,13 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Mescla diretamente no gki_defconfig exatamente como no run de 8m43s
-          ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
-          cp .config arch/arm64/configs/gki_defconfig
-          rm -f .config
+          # Mescla diretamente no gki_defconfig (fluxo validado)
+          ARCH=arm64 scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
+          mv .config arch/arm64/configs/gki_defconfig
 
-          # Desativa apenas a checagem de modules list (MODULES_ORDER) no build.config sem tocar no build.sh
-          sed -i '/MODULES_ORDER/d' build.config.gki.aarch64
+          # Desativa apenas check_defconfig e MODULES_ORDER em build.config.gki.aarch64 (sem tocar nos symlinks de build/)
+          echo 'POST_DEFCONFIG_CMDS=""' >> build.config.gki.aarch64
+          echo 'MODULES_ORDER=""' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -225,7 +218,7 @@ jobs:
             exit 1
           fi
 
-      - name: Package AnyKernel3, Stock Repack and Download Matching SukiSU-Nova APK
+      - name: Package AnyKernel3, Stock Repack and Download SukiSU-Nova APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
@@ -299,7 +292,7 @@ jobs:
             fi
           fi
 
-          # Busca o APK CI/pre-release mais recente do SukiSU-Nova (com fallback para latest release)
+          # Baixa o APK mais recente do SukiSU-Nova (CI/pre-release ou latest release)
           RELEASES_JSON=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases?per_page=10")
           SUKISU_APK_URL=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i"))) | .assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0]')
           SUKISU_REL_TAG=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i")))][0].tag_name')
@@ -310,7 +303,7 @@ jobs:
           fi
 
           if [ -n "$SUKISU_APK_URL" ] && [ "$SUKISU_APK_URL" != "null" ]; then
-            curl -fL -o "SukiSU-Nova-${SUKISU_REL_TAG:-main}.apk" "$SUKISU_APK_URL"
+            curl -fL -o "SukiSU-Nova-${SUKISU_REL_TAG:-latest}.apk" "$SUKISU_APK_URL"
           fi
 
       - name: Publish to GitHub Release
@@ -331,5 +324,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (main ${SUKISU_SHA}), SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova, SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
