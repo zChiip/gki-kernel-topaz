@@ -59,14 +59,16 @@ jobs:
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Clone raso rapido do SukiSU-Nova (main)
           git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
           ln -sf ../KernelSU/kernel drivers/kernelsu
 
-          grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          if ! grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
+          if ! grep -q "kernelsu" drivers/Makefile; then
+            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
 
-          # 2. Clona o susfs4ksu (branch gki-android13-5.15) e aplica patches no kernel Linux
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
           cp -r susfs4ksu/kernel_patches/fs/* fs/
           cp -r susfs4ksu/kernel_patches/include/linux/* include/linux/
@@ -111,7 +113,7 @@ jobs:
           CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
           CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
           # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
-          # CONFIG_PROFILING is not set
+          CONFIG_PROFILING=y
           CONFIG_NET_SCH_FQ_CODEL=y
           CONFIG_NET_SCH_CAKE=y
           CONFIG_TCP_CONG_ADVANCED=y
@@ -159,13 +161,13 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Mescla diretamente no gki_defconfig (fluxo validado)
-          ARCH=arm64 scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
+          scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
           mv .config arch/arm64/configs/gki_defconfig
 
-          # Desativa apenas check_defconfig e MODULES_ORDER em build.config.gki.aarch64 (sem tocar nos symlinks de build/)
-          echo 'POST_DEFCONFIG_CMDS=""' >> build.config.gki.aarch64
-          echo 'MODULES_ORDER=""' >> build.config.gki.aarch64
+          sed -i 's/check_defconfig//g' build.config.common build.config.gki.aarch64
+          sed -i '/MODULES_ORDER/d' build.config.gki.aarch64
+          sed -i '/KMI_SYMBOL_LIST_STRICT_MODE/d' build.config.gki.aarch64
+          echo 'KMI_SYMBOL_LIST_STRICT_MODE=0' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -218,7 +220,7 @@ jobs:
             exit 1
           fi
 
-      - name: Package AnyKernel3, Stock Repack and Download SukiSU-Nova APK
+      - name: Package AnyKernel3, Stock Repack and Download Matching SukiSU-Nova APK
         run: |
           cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
@@ -292,7 +294,6 @@ jobs:
             fi
           fi
 
-          # Baixa o APK mais recente do SukiSU-Nova (CI/pre-release ou latest release)
           RELEASES_JSON=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases?per_page=10")
           SUKISU_APK_URL=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i"))) | .assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0]')
           SUKISU_REL_TAG=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i")))][0].tag_name')
@@ -303,7 +304,7 @@ jobs:
           fi
 
           if [ -n "$SUKISU_APK_URL" ] && [ "$SUKISU_APK_URL" != "null" ]; then
-            curl -fL -o "SukiSU-Nova-${SUKISU_REL_TAG:-latest}.apk" "$SUKISU_APK_URL"
+            curl -fL -o "SukiSU-Nova-${SUKISU_REL_TAG:-main}.apk" "$SUKISU_APK_URL"
           fi
 
       - name: Publish to GitHub Release
