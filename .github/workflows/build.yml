@@ -59,18 +59,19 @@ jobs:
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Shallow clone rapido do SukiSU-Nova (branch main) e linkagem oficial
-          SUKISU_SHA=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits/main" | jq -r '.sha' | cut -c1-7)
+          # 1. Clone raso rapido (~5s) da branch main do SukiSU-Nova
+          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
+          SUKISU_SHA=$(git -C KernelSU rev-parse --short=7 HEAD)
           echo "Commit SukiSU-Nova (main): $SUKISU_SHA"
           echo "SUKISU_SHA=$SUKISU_SHA" >> $GITHUB_ENV
 
-          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
           ln -sf ../KernelSU/kernel drivers/kernelsu
-
-          DRIVER_MAKEFILE=drivers/Makefile
-          DRIVER_KCONFIG=drivers/Kconfig
-          grep -q "kernelsu" "$DRIVER_MAKEFILE" || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> "$DRIVER_MAKEFILE"
-          grep -q "kernelsu" "$DRIVER_KCONFIG" || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
+          if ! grep -q "kernelsu" drivers/Makefile; then
+            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          fi
+          if ! grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
 
           # 2. Clona o susfs4ksu (branch gki-android13-5.15) e aplica patches no kernel Linux
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
@@ -165,13 +166,13 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Mescla o fragmento diretamente no gki_defconfig (igual ao run de 8m43s que compilou a Image!)
-          scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
-          mv .config arch/arm64/configs/gki_defconfig
+          # Mescla diretamente no gki_defconfig exatamente como no run de 8m43s
+          ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
+          cp .config arch/arm64/configs/gki_defconfig
+          rm -f .config
 
-          # Desativa checagens de diff do defconfig e da lista de modulos no build/build.sh
-          sed -i 's/check_defconfig//g' build.config.common build.config.gki.aarch64 2>/dev/null || true
-          sed -i '/MODULES_ORDER/d' build.config.common build.config.gki.aarch64 2>/dev/null || true
+          # Desativa apenas a checagem de modules list (MODULES_ORDER) no build.config sem tocar no build.sh
+          sed -i '/MODULES_ORDER/d' build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -185,11 +186,6 @@ jobs:
           chmod +x scripts/setlocalversion
 
           cd ..
-          # Neutraliza qualquer funcao check_defconfig ou checagem de MODULES_ORDER dentro do build/_setup_env.sh
-          sed -i 's/check_defconfig/true/g' build/_setup_env.sh build/build.sh 2>/dev/null || true
-          sed -i 's/echo "ERROR: modules list out of date"/echo "WARN: modules list updated"/g' build/build.sh 2>/dev/null || true
-          sed -i 's/diff -u "\${ROOT_DIR}\/\${MODULES_ORDER}"/true/g' build/build.sh 2>/dev/null || true
-
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
@@ -303,7 +299,7 @@ jobs:
             fi
           fi
 
-          # Baixa o APK mais recente correspondente ao SukiSU-Nova (CI/pre-release ou latest release)
+          # Busca o APK CI/pre-release mais recente do SukiSU-Nova (com fallback para latest release)
           RELEASES_JSON=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases?per_page=10")
           SUKISU_APK_URL=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i"))) | .assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0]')
           SUKISU_REL_TAG=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i")))][0].tag_name')
@@ -335,5 +331,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_SHA}), SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (main ${SUKISU_SHA}), SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
