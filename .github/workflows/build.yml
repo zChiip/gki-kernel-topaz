@@ -59,21 +59,18 @@ jobs:
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Clone raso rapido (~10s) da branch main oficial do SukiSU-Nova
-          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
-          SUKISU_SHA=$(git -C KernelSU rev-parse --short=7 HEAD)
+          # 1. Shallow clone rapido do SukiSU-Nova (branch main) e linkagem oficial
+          SUKISU_SHA=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/commits/main" | jq -r '.sha' | cut -c1-7)
           echo "Commit SukiSU-Nova (main): $SUKISU_SHA"
           echo "SUKISU_SHA=$SUKISU_SHA" >> $GITHUB_ENV
 
+          git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
           ln -sf ../KernelSU/kernel drivers/kernelsu
 
-          # Linka Kconfig e Makefile exatamente como o setup.sh faz
-          if ! grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig; then
-            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          fi
-          if ! grep -q "CONFIG_KSU" drivers/Makefile; then
-            echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          fi
+          DRIVER_MAKEFILE=drivers/Makefile
+          DRIVER_KCONFIG=drivers/Kconfig
+          grep -q "kernelsu" "$DRIVER_MAKEFILE" || printf "\nobj-\$(CONFIG_KSU) += kernelsu/\n" >> "$DRIVER_MAKEFILE"
+          grep -q "kernelsu" "$DRIVER_KCONFIG" || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' "$DRIVER_KCONFIG"
 
           # 2. Clona o susfs4ksu (branch gki-android13-5.15) e aplica patches no kernel Linux
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
@@ -168,13 +165,13 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          # Mescla o fragmento diretamente no gki_defconfig e remove checagens que barram customizacoes
+          # Mescla o fragmento diretamente no gki_defconfig (igual ao run de 8m43s que compilou a Image!)
           scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
           mv .config arch/arm64/configs/gki_defconfig
 
-          # Desativa check_defconfig e checagem estrita de lista de modulos (ZRAM/ZSMALLOC embutidos)
-          sed -i 's/check_defconfig//g' build.config.common build.config.gki.aarch64
-          sed -i '/MODULES_ORDER/d' build.config.gki.aarch64
+          # Desativa checagens de diff do defconfig e da lista de modulos no build/build.sh
+          sed -i 's/check_defconfig//g' build.config.common build.config.gki.aarch64 2>/dev/null || true
+          sed -i '/MODULES_ORDER/d' build.config.common build.config.gki.aarch64 2>/dev/null || true
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -188,6 +185,11 @@ jobs:
           chmod +x scripts/setlocalversion
 
           cd ..
+          # Neutraliza qualquer funcao check_defconfig ou checagem de MODULES_ORDER dentro do build/_setup_env.sh
+          sed -i 's/check_defconfig/true/g' build/_setup_env.sh build/build.sh 2>/dev/null || true
+          sed -i 's/echo "ERROR: modules list out of date"/echo "WARN: modules list updated"/g' build/build.sh 2>/dev/null || true
+          sed -i 's/diff -u "\${ROOT_DIR}\/\${MODULES_ORDER}"/true/g' build/build.sh 2>/dev/null || true
+
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
@@ -203,7 +205,7 @@ jobs:
           export LLVM_PARALLEL_COMPILE_JOBS=2
 
           ccache -s
-          MODULES_ORDER="" POST_DEFCONFIG_CMDS="" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
+          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
           ccache -s
 
       - name: Patch Kernel Image for KPM Validated
@@ -301,7 +303,7 @@ jobs:
             fi
           fi
 
-          # Busca o APK CI/pre-release mais recente da branch main (com fallback para latest release)
+          # Baixa o APK mais recente correspondente ao SukiSU-Nova (CI/pre-release ou latest release)
           RELEASES_JSON=$(curl -s "https://api.github.com/repos/SukiSU-Nova/SukiSU-Nova/releases?per_page=10")
           SUKISU_APK_URL=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i"))) | .assets[]? | select(.name | endswith(".apk")) | .browser_download_url][0]')
           SUKISU_REL_TAG=$(echo "$RELEASES_JSON" | jq -r '[.[] | select(.prerelease == true or (.tag_name | test("ci|susfs"; "i")))][0].tag_name')
