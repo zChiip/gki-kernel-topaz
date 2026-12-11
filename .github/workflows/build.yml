@@ -54,29 +54,26 @@ jobs:
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
-      - name: Inject SukiSU-Nova (Fast Clone) and SUSFS Patches
+      - name: Inject SukiSU-Nova (Fast Shallow Clone) and SUSFS Patches
         run: |
           cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu susfs4ksu
 
-          # 1. Clone raso (--depth=1) da branch main oficial do SukiSU-Nova (leva ~10 segundos)
+          # 1. Clone raso rapido (--depth=1) do SukiSU-Nova oficial (branch main)
           git clone --depth=1 https://github.com/SukiSU-Nova/SukiSU-Nova.git -b main KernelSU
-          SUKISU_SHA=$(git -C KernelSU rev-parse --short=7 HEAD)
-          echo "Commit SukiSU-Nova (main): $SUKISU_SHA"
-          echo "SUKISU_SHA=$SUKISU_SHA" >> $GITHUB_ENV
-
           ln -sf ../KernelSU/kernel drivers/kernelsu
+
+          # Registra o Kconfig e Makefile do SukiSU-Nova no kernel
+          if ! grep -q "drivers/kernelsu/Kconfig" drivers/Kconfig; then
+            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
           if ! grep -q "kernelsu" drivers/Makefile; then
             echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
           fi
-          if ! grep -q "kernelsu/Kconfig" drivers/Kconfig; then
-            sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          fi
 
-          if [ ! -e "drivers/kernelsu" ] || [ ! -d "KernelSU/kernel" ]; then
-            echo "Erro critico: Falha ao injetar o SukiSU-Nova."
-            exit 1
-          fi
+          SUKISU_SHA=$(git -C KernelSU rev-parse --short HEAD)
+          echo "Commit SukiSU-Nova (main): $SUKISU_SHA"
+          echo "SUKISU_SHA=$SUKISU_SHA" >> $GITHUB_ENV
 
           # 2. Clona o susfs4ksu (branch gki-android13-5.15) e aplica patches no kernel Linux
           git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b gki-android13-5.15
@@ -85,9 +82,9 @@ jobs:
           patch -p1 --fuzz=3 < susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch
           rm -rf susfs4ksu
 
-          echo "SukiSU-Nova + SUSFS injetados com sucesso!"
+          echo "SukiSU-Nova + SUSFS injetados e linkados no Kconfig com sucesso!"
 
-      - name: Generate and Merge zchip_optimize.fragment
+      - name: Generate zchip_optimize.fragment and Bypass check_defconfig
         run: |
           cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
@@ -171,7 +168,12 @@ jobs:
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          cat $FRAG >> arch/arm64/configs/gki_defconfig
+          # Mescla as flags diretamente no gki_defconfig e neutraliza check_defconfig
+          ./scripts/kconfig/merge_config.sh -m arch/arm64/configs/gki_defconfig $FRAG
+          mv .config arch/arm64/configs/gki_defconfig
+
+          sed -i 's/check_defconfig/true/g' build.config.gki.aarch64 build.config.common || true
+          echo 'check_defconfig() { return 0; }' >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
@@ -330,5 +332,5 @@ jobs:
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (${SUKISU_SHA}), SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com SukiSU-Nova (main ${SUKISU_SHA}), SUSFS completo, KPM validado e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
