@@ -1,282 +1,197 @@
-name: Build Zeus GKI 5.15 Official Stable KernelSU
+name: Build GKI 5.15 Kernel with SUSFS (Fail-Fast Completo)
 
 on:
   workflow_dispatch:
+    inputs:
+      android_version:
+        description: 'Versão GKI (android13-5.15 ou android14-5.15)'
+        required: true
+        default: 'android13-5.15'
+      susfs_ref:
+        description: 'Branch, tag ou commit do susfs4ksu (ex: v331 ou gki-android13-5.15)'
+        required: true
+        default: 'gki-android13-5.15'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Free Disk Space and Setup Swap 24GB
+      - name: Instalar dependências
         run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf "/usr/local/share/boost"
-          sudo rm -rf "$AGENT_TOOLSDIRECTORY"
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/android
-          sudo apt-get clean
-          sudo apt-get purge -y azure-cli google-cloud-cli hhvm google-chrome-stable firefox powershell mono-devel || true
-          sudo swapoff -a || true
-          sudo rm -f /swapfile
-          sudo dd if=/dev/zero of=/swapfile bs=1M count=24576 status=progress
-          sudo chmod 600 /swapfile
-          sudo mkswap /swapfile
-          sudo swapon /swapfile
-          free -h
-          df -h
-
-      - name: Setup Build Environment and Dependencies
-        run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y git ccache bison flex libssl-dev libelf-dev bc python3 clang lld llvm curl zip jq unzip
-          sudo mkdir -p /usr/local/bin
-          sudo curl -s https://storage.googleapis.com/git-repo-downloads/repo > /usr/local/bin/repo
-          sudo chmod +x /usr/local/bin/repo
+          sudo apt-get install -y git curl wget zip unzip python3 bc bison flex libssl-dev libelf-dev cpio
 
-      - name: Setup Ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: ccache-gki-5.15-official-ksu-${{ github.run_id }}
-          restore-keys: |
-            ccache-gki-5.15-official-ksu-
-            ccache-gki-5.15-
-
-      - name: Sync AOSP Common Kernel 5.15 Base Android 13
+      - name: Configurar Repo e baixar fontes GKI 5.15
         run: |
-          mkdir -p gki_kernel && cd gki_kernel
-          repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
-          repo sync -j$(nproc) --no-tags --no-clone-bundle
+          set -euo pipefail
+          mkdir -p ~/bin
+          curl -fLSs https://storage.googleapis.com/git-repo-downloads/repo -o ~/bin/repo
+          chmod a+x ~/bin/repo
+          export PATH=~/bin:$PATH
+          mkdir -p kernel_workspace && cd kernel_workspace
+          repo init -u https://android.googlesource.com/kernel/manifest -b common-${{ github.event.inputs.android_version }} --depth=1
+          repo sync -c -j$(nproc --all) --no-tags --fail-fast
 
-      - name: Inject Latest Official Stable KernelSU
+      - name: Integrar KernelSU e validar estrutura
+        working-directory: kernel_workspace
         run: |
-          cd gki_kernel/common
-          rm -rf KernelSU drivers/kernelsu
-
-          # Busca automaticamente a ultima tag oficial estavel (Latest Release, ex: v3.3.1)
-          LATEST_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
-          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
-            LATEST_TAG="v3.3.1"
-          fi
-          echo "Instalando KernelSU Oficial Estavel tag: $LATEST_TAG"
-          echo "KSU_STABLE_TAG=$LATEST_TAG" >> $GITHUB_ENV
-
-          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$LATEST_TAG"
-
-          if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
-            echo "Erro critico: Falha ao injetar o KernelSU Oficial ($LATEST_TAG)."
+          set -euo pipefail
+          curl -fLSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -
+          if [ ! -d "KernelSU" ] && [ ! -L "common/drivers/kernelsu" ]; then
+            echo "::error::Falha na integração do KernelSU. Diretório ou symlink ausente."
             exit 1
           fi
 
-      - name: Generate zchip_optimize.fragment
+      - name: Baixar, validar e aplicar patches do susfs4ksu
+        working-directory: kernel_workspace
         run: |
-          cd gki_kernel/common
-          FRAG="arch/arm64/configs/zchip_optimize.fragment"
+          set -euo pipefail
+          if ! git clone --depth=1 https://gitlab.com/simonpunk/susfs4ksu.git -b "${{ github.event.inputs.susfs_ref }}" susfs4ksu; then
+            git clone https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
+            cd susfs4ksu
+            git checkout "${{ github.event.inputs.susfs_ref }}"
+            cd ..
+          fi
 
-          cat << 'EOF' > $FRAG
-          CONFIG_LOCALVERSION="-Zeus-Kernel"
-          # CONFIG_LOCALVERSION_AUTO is not set
+          KSU_PATCH="susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
+          KERNEL_PATCH="susfs4ksu/kernel_patches/50_add_susfs_in_gki-${{ github.event.inputs.android_version }}.patch"
 
-          # 1. KERNELSU OFICIAL ESTAVEL
-          CONFIG_KSU=y
-
-          # 2. GPU ADRENO 610 & SUBSISTEMA KGSL
-          CONFIG_MSM_KGSL=y
-          CONFIG_MSM_KGSL_GPU_DEFAULT_GOVERNOR="msm-adreno-tz"
-          # CONFIG_MSM_KGSL_TRACE is not set
-          CONFIG_KGSL_RECLAIM_ON_FREE=y
-
-          # 3. ECONOMIA DE BATERIA, HZ=250 & AGENDADORES
-          CONFIG_HZ_250=y
-          CONFIG_HZ=250
-          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=y
-          CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
-          # CONFIG_CPU_FREQ_GOV_PERFORMANCE is not set
-          # CONFIG_PROFILING is not set
-          CONFIG_NET_SCH_FQ_CODEL=y
-          CONFIG_NET_SCH_CAKE=y
-          CONFIG_TCP_CONG_ADVANCED=y
-          CONFIG_TCP_CONG_BBR=y
-          CONFIG_DEFAULT_BBR=y
-
-          # 4. MEMORIA M-GLRU, COMPACTION & ZRAM LZ4
-          CONFIG_LRU_GEN=y
-          CONFIG_LRU_GEN_ENABLED=y
-          CONFIG_COMPACTION=y
-          CONFIG_ZRAM=y
-          CONFIG_ZSMALLOC=y
-          CONFIG_ZRAM_WRITEBACK=y
-          # CONFIG_ZRAM_MEMORY_TRACKING is not set
-          CONFIG_CRYPTO_LZ4=y
-          CONFIG_CRYPTO_LZ4HC=y
-          CONFIG_CRYPTO_ZSTD=y
-          CONFIG_ZRAM_DEF_COMP_LZ4=y
-
-          # 5. ARMAZENAMENTO, OTG & SISTEMAS DE ARQUIVOS
-          CONFIG_IO_URING=y
-          CONFIG_F2FS_FS_COMPRESSION=y
-          CONFIG_F2FS_UNFAIR_RW_SEM=y
-          CONFIG_FS_SYNC=y
-          CONFIG_SYNC_FILE=y
-          CONFIG_EXFAT_FS=y
-          CONFIG_NTFS3_FS=y
-          CONFIG_CIFS=y
-
-          # 6. REDE, WIREGUARD NATIVO & FUSE-BPF
-          CONFIG_WIREGUARD=y
-          CONFIG_NET_CLS_ACT=y
-          CONFIG_NET_SCH_INGRESS=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_NET_CLS_BPF=y
-          CONFIG_BPF_JIT=y
-          CONFIG_FUSE_FS=y
-          CONFIG_FUSE_BPF=y
-
-          # 7. SEGURANCA & FULL LTO
-          CONFIG_SECCOMP=y
-          CONFIG_CMDLINE_PROTECT=y
-          CONFIG_LTO_CLANG_FULL=y
-          # CONFIG_THINLTO is not set
-          # CONFIG_LTO_CLANG_THIN is not set
-          EOF
-
-          echo "FRAGMENT_CONFIG=arch/arm64/configs/zchip_optimize.fragment" >> build.config.gki.aarch64
-
-      - name: Compile Optimized GKI Kernel Full LTO Mode
-        run: |
-          export CCACHE_DIR="/home/runner/.ccache"
-          export CCACHE_MAXSIZE="10G"
-          export CCACHE_COMPRESS=1
-
-          cd gki_kernel/common
-          echo '#!/bin/sh' > scripts/setlocalversion
-          echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
-          chmod +x scripts/setlocalversion
-
-          cd ..
-          export CC="ccache clang"
-          export CXX="ccache clang++"
-          export LD=ld.lld
-          export AR=llvm-ar
-          export NM=llvm-nm
-          export OBJCOPY=llvm-objcopy
-          export OBJDUMP=llvm-objdump
-          export STRIP=llvm-strip
-
-          export LDFLAGS="-Wl,--threads=1"
-          export KBUILD_LDFLAGS="-Wl,--threads=1"
-          export LLVM_PARALLEL_LINK_JOBS=1
-          export LLVM_PARALLEL_COMPILE_JOBS=2
-
-          ccache -s
-          BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh
-          ccache -s
-
-      - name: Package AnyKernel3, Stock Repack and Official Stable APK
-        run: |
-          cd $GITHUB_WORKSPACE
-          KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
-
-          git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
-          cp "$KERNEL_IMG" AnyKernel3/Image
-
-          cat << 'EOF' > AnyKernel3/anykernel.sh
-          ### AnyKernel3 Ramdisk Mod Script
-          ## osm0sis @ xda-developers
-
-          ### AnyKernel setup
-          properties() { '
-          kernel.string=Zeus Kernel v3.1 (Full LTO + Official KernelSU Stable)
-          do.devicecheck=1
-          do.modules=0
-          do.systemless=1
-          do.cleanup=1
-          do.cleanuponabort=0
-          device.name1=topaz
-          device.name2=tapas
-          device.name3=Redmi Note 12
-          device.name4=23021RAAEG
-          device.name5=
-          supported.versions=
-          supported.patchlevels=
-          supported.vendorpatchlevels=
-          '; } # end properties
-
-          boot_attributes() {
-          set_perm_recursive 0 0 755 644 $RAMDISK/*;
-          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
-          } # end attributes
-
-          BLOCK=/dev/block/bootdevice/by-name/boot;
-          IS_SLOT_DEVICE=0;
-          RAMDISK_COMPRESSION=auto;
-          PATCH_VBMETA_FLAG=auto;
-
-          . tools/ak3-core.sh;
-
-          split_boot;
-
-          write_boot;
-          EOF
-
-          cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-Official-KSU-Anykernel.zip" * -x .git README.md
-          cd ..
-
-          if [ -f "boot.zip" ]; then
-            mkdir -p stock_extracted
-            unzip -o boot.zip -d stock_extracted
-            STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
-
-            if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
-              MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-              curl -fL -o magisk.apk "$MAGISK_URL"
-              unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
-              chmod +x magiskboot
-
-              ROOT_DIR="$(pwd)"
-              mkdir -p boot_repack && cd boot_repack
-              cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
-              ../magiskboot unpack boot.img
-              cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-boot.img
-              cd "$ROOT_DIR"
-
-              rm -rf boot_repack stock_extracted magisk.apk magiskboot
+          for file in "$KSU_PATCH" "$KERNEL_PATCH"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::Arquivo de patch obrigatório não encontrado: $file"
+              exit 1
             fi
+          done
+
+          cp -rv susfs4ksu/kernel_patches/fs/* common/fs/
+          cp -rv susfs4ksu/kernel_patches/include/linux/* common/include/linux/
+
+          cd KernelSU
+          patch --dry-run -p1 --fuzz=0 < "../$KSU_PATCH"
+          patch -p1 --fuzz=0 < "../$KSU_PATCH"
+          cd ..
+
+          cd common
+          patch --dry-run -p1 --fuzz=0 < "../$KERNEL_PATCH"
+          patch -p1 --fuzz=0 < "../$KERNEL_PATCH"
+
+          if find . -name "*.rej" | grep -q .; then
+            echo "::error::Arquivos .rej detectados após aplicação dos patches!"
+            find . -name "*.rej"
+            exit 1
           fi
 
-          # Baixa o APK oficial da mesma tag estavel (Latest Release, ex: v3.3.1)
-          KSU_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_STABLE_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
-          if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
-            curl -fL -o "KernelSU-${KSU_STABLE_TAG}-Official.apk" "$KSU_APK_URL"
-          fi
-
-      - name: Publish to GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Habilitar e validar configurações SUSFS no defconfig
+        working-directory: kernel_workspace/common
         run: |
-          cd $GITHUB_WORKSPACE
-          TAG_NAME="zeus-gki-5.15-official-ksu-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 Official KernelSU ${KSU_STABLE_TAG} (Build #${{ github.run_number }})"
-          FILES="Zeus-Kernel-Official-KSU-Anykernel.zip"
-
-          if [ -s "Zeus-Kernel-Official-KSU-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-Official-KSU-boot.img"
+          set -euo pipefail
+          DEFCONFIG="arch/arm64/configs/gki_defconfig"
+          if [ ! -f "$DEFCONFIG" ]; then
+            echo "::error::Arquivo $DEFCONFIG não encontrado."
+            exit 1
           fi
 
-          if [ -s "KernelSU-${KSU_STABLE_TAG}-Official.apk" ]; then
-            FILES="$FILES KernelSU-${KSU_STABLE_TAG}-Official.apk"
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          EOF
+
+          make ARCH=arm64 LLVM=1 O=out_check gki_defconfig
+          for cfg in CONFIG_KSU=y CONFIG_KSU_SUSFS=y; do
+            if ! grep -q "^${cfg}$" out_check/.config; then
+              echo "::error::Configuração crítica desabilitada ou inválida após olddefconfig: $cfg"
+              exit 1
+            fi
+          done
+          rm -rf out_check
+
+      - name: Smoke Test de Compilação (fs/ e KernelSU)
+        working-directory: kernel_workspace
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/prebuilts/clang/host/linux-x86/clang-r450784e/bin:$PWD/prebuilts/build-tools/linux-x86/bin:$PATH"
+          CLANG_BIN=$(find "$PWD/prebuilts/clang/host/linux-x86" -maxdepth 2 -name "clang" -type f | head -n 1 | xargs dirname)
+          export PATH="$CLANG_BIN:$PATH"
+
+          echo "::group::Compilando apenas fs/ e drivers/kernelsu para validação rápida"
+          make -C common ARCH=arm64 LLVM=1 LLVM_IAS=1 O="$PWD/out_smoke" gki_defconfig
+          make -C common ARCH=arm64 LLVM=1 LLVM_IAS=1 O="$PWD/out_smoke" -j$(nproc --all) fs/ drivers/kernelsu/
+          rm -rf "$PWD/out_smoke"
+          echo "::endgroup::"
+
+      - name: Compilar Kernel GKI (Monitoramento Fail-Fast)
+        working-directory: kernel_workspace
+        run: |
+          set -euo pipefail
+          LOG_FILE="build_gki.log"
+          touch "$LOG_FILE"
+
+          # Inicia o build completo em background redirecionando saída para log e console
+          LTO=thin KCFLAGS="-Wfatal-errors" BUILD_CONFIG=common/build.config.gki.aarch64 build/build.sh > >(tee -a "$LOG_FILE") 2>&1 &
+          BUILD_PID=$!
+
+          # Loop de vigilância: verifica a cada 5 segundos se houve erro fatal, falta de espaço ou travamento
+          STALL_COUNT=0
+          LAST_SIZE=0
+
+          while kill -0 "$BUILD_PID" 2>/dev/null; do
+            sleep 5
+
+            # 1. Verifica mensagens de erro fatais no log imediatamente
+            if grep -Eq "fatal error:|error: .*undeclared|Error 1|Error 2|No space left on device|Killed signal" "$LOG_FILE"; then
+              echo "::error::Erro crítico detectado no log durante a compilação! Abortando imediatamente..."
+              grep -E "fatal error:|error: .*undeclared|Error 1|Error 2|No space left on device|Killed signal" "$LOG_FILE" | tail -n 10
+              kill -9 "$BUILD_PID" 2>/dev/null || true
+              pkill -9 -f "clang|ld.lld|make|build.sh" 2>/dev/null || true
+              exit 1
+            fi
+
+            # 2. Verifica espaço em disco livre (aborta se cair abaixo de 2 GB)
+            AVAIL_KB=$(df -k . | awk 'NR==2 {print $4}')
+            if [ "$AVAIL_KB" -lt 2097152 ]; then
+              echo "::error::Espaço em disco crítico (< 2 GB). Abortando para evitar travamento do runner!"
+              kill -9 "$BUILD_PID" 2>/dev/null || true
+              pkill -9 -f "clang|ld.lld|make|build.sh" 2>/dev/null || true
+              exit 1
+            fi
+
+            # 3. Detector de travamento (sem saída no log por 5 minutos = 60 ciclos de 5s)
+            CUR_SIZE=$(stat -c%s "$LOG_FILE")
+            if [ "$CUR_SIZE" -eq "$LAST_SIZE" ]; then
+              STALL_COUNT=$((STALL_COUNT + 1))
+              if [ "$STALL_COUNT" -ge 60 ]; then
+                echo "::error::Compilação travada sem progresso por 5 minutos. Abortando..."
+                kill -9 "$BUILD_PID" 2>/dev/null || true
+                pkill -9 -f "clang|ld.lld|make|build.sh" 2>/dev/null || true
+                exit 1
+              fi
+            else
+              STALL_COUNT=0
+              LAST_SIZE=$CUR_SIZE
+            fi
+          done
+
+          wait "$BUILD_PID"
+
+          IMAGE_PATH="out/${{ github.event.inputs.android_version }}/dist/Image"
+          if [ ! -s "$IMAGE_PATH" ]; then
+            echo "::error::A compilação terminou sem gerar a imagem válida em $IMAGE_PATH"
+            exit 1
           fi
 
-          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU Oficial Estavel (${KSU_STABLE_TAG}) e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
-          fi
+      - name: Publicar Artefato (Image)
+        uses: actions/upload-artifact@v4
+        with:
+          name: GKI-5.15-SUSFS-Image
+          path: kernel_workspace/out/${{ github.event.inputs.android_version }}/dist/Image
+          if-no-files-found: error
