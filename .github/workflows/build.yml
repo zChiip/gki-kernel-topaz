@@ -1,4 +1,4 @@
-name: Build Zeus GKI 5.15 Official Stable KernelSU + SUSFS
+name: Build Zeus GKI 5.15 Official Stable KernelSU
 
 on:
   workflow_dispatch:
@@ -43,263 +43,48 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-gki-5.15-official-ksu-susfs-${{ github.run_id }}
+          key: ccache-gki-5.15-official-ksu-${{ github.run_id }}
           restore-keys: |
-            ccache-gki-5.15-official-ksu-susfs-
+            ccache-gki-5.15-official-ksu-
             ccache-gki-5.15-
 
       - name: Sync AOSP Common Kernel 5.15 Base Android 13
         run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
           mkdir -p gki_kernel && cd gki_kernel
           repo init -u https://android.googlesource.com/kernel/manifest -b common-android13-5.15 --depth=1
           repo sync -j$(nproc) --no-tags --no-clone-bundle
 
       - name: Inject Latest Official Stable KernelSU
         run: |
-          set -e
-          cd "$GITHUB_WORKSPACE/gki_kernel/common"
+          cd gki_kernel/common
           rm -rf KernelSU drivers/kernelsu
 
-          LATEST_TAG=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name // empty')
+          # Busca automaticamente a ultima tag oficial estavel (Latest Release, ex: v3.3.1)
+          LATEST_TAG=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/latest" | jq -r '.tag_name')
           if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "null" ]; then
             LATEST_TAG="v3.3.1"
           fi
           echo "Instalando KernelSU Oficial Estavel tag: $LATEST_TAG"
-          echo "KSU_STABLE_TAG=$LATEST_TAG" >> "$GITHUB_ENV"
+          echo "KSU_STABLE_TAG=$LATEST_TAG" >> $GITHUB_ENV
 
-          curl -fsSL "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$LATEST_TAG"
+          curl -LSs "https://raw.githubusercontent.com/tiann/KernelSU/main/kernel/setup.sh" | bash -s "$LATEST_TAG"
 
           if [ ! -d "drivers/kernelsu" ] && [ ! -d "KernelSU" ]; then
             echo "Erro critico: Falha ao injetar o KernelSU Oficial ($LATEST_TAG)."
             exit 1
           fi
 
-      - name: Apply SUSFS Base Patch and Adapt Hooks to Official KernelSU
-        run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
-          rm -rf susfs4ksu
-          git clone --depth=1 -b gki-android13-5.15 https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
-
-          cd "$GITHUB_WORKSPACE/gki_kernel/common"
-
-          if [ -d "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs" ]; then
-            cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/fs/"* fs/
-          fi
-          if [ -d "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/include/linux" ]; then
-            mkdir -p include/linux
-            cp -r "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/include/linux/"* include/linux/
-          fi
-
-          CORE_PATCH="$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/50_add_susfs_in_gki-android13-5.15.patch"
-          if [ ! -f "$CORE_PATCH" ]; then
-            echo "Erro critico: Patch principal 50_add_susfs_in_gki-android13-5.15.patch nao encontrado."
-            exit 1
-          fi
-
-          if git apply --check "$CORE_PATCH" >/dev/null 2>&1; then
-            git apply "$CORE_PATCH"
-          elif patch -p1 --dry-run -f < "$CORE_PATCH" >/dev/null 2>&1; then
-            patch -p1 -f < "$CORE_PATCH"
-          else
-            echo "Erro critico: Falha ao aplicar 50_add_susfs_in_gki-android13-5.15.patch."
-            exit 1
-          fi
-          echo "Patch principal aplicado: $(basename "$CORE_PATCH")"
-
-          shopt -s nullglob
-          for p in "$GITHUB_WORKSPACE/susfs4ksu/kernel_patches/"*.patch; do
-            [ -f "$p" ] || continue
-            base_name=$(basename "$p")
-            if [ "$base_name" = "50_add_susfs_in_gki-android13-5.15.patch" ]; then
-              continue
-            fi
-            if [[ "$base_name" == *"enable_susfs_for_ksu"* ]]; then
-              continue
-            fi
-            if git apply --check "$p" >/dev/null 2>&1; then
-              git apply "$p"
-              echo "Patch complementar SUSFS aplicado: $base_name"
-            elif patch -p1 --dry-run -f < "$p" >/dev/null 2>&1; then
-              patch -p1 -f < "$p"
-              echo "Patch complementar SUSFS aplicado (patch -p1): $base_name"
-            else
-              echo "Aviso: Patch complementar ignorado (nao aplicavel diretamente): $base_name"
-            fi
-          done
-
-          python3 - << 'PYEOF'
-from pathlib import Path
-import re
-
-root = Path.cwd()
-ksu_dir = None
-for candidate in [root / "drivers" / "kernelsu", root / "KernelSU"]:
-    if (candidate / "kernel").is_dir():
-        ksu_dir = candidate / "kernel"
-        break
-
-if ksu_dir is None:
-    raise SystemExit("Erro critico: Diretorio kernel do KernelSU oficial nao encontrado.")
-
-print("Adaptando Kconfig, Makefile e hooks C do SUSFS em:", ksu_dir)
-
-kconfig_path = ksu_dir / "Kconfig"
-if not kconfig_path.exists():
-    raise SystemExit("Erro critico: Kconfig do KernelSU nao encontrado.")
-
-kconfig_text = kconfig_path.read_text(encoding="utf-8", errors="ignore")
-susfs_syms = [
-    ("KSU_SUSFS", "KSU", "KernelSU self-support SUSFS"),
-    ("KSU_SUSFS_HAS_MAGIC_MOUNT", "KSU_SUSFS", "Enable magic mount for SUSFS"),
-    ("KSU_SUSFS_SUS_PATH", "KSU_SUSFS", "Enable sus_path for SUSFS"),
-    ("KSU_SUSFS_SUS_MOUNT", "KSU_SUSFS", "Enable sus_mount for SUSFS"),
-    ("KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT", "KSU_SUSFS_SUS_MOUNT", "Auto add default KSU mounts to sus_mount"),
-    ("KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT", "KSU_SUSFS_SUS_MOUNT", "Auto add bind mounts to sus_mount"),
-    ("KSU_SUSFS_SUS_KSTAT", "KSU_SUSFS", "Enable sus_kstat for SUSFS"),
-    ("KSU_SUSFS_SUS_OVERLAYFS", "KSU_SUSFS", "Enable sus_overlayfs for SUSFS"),
-    ("KSU_SUSFS_TRY_UMOUNT", "KSU_SUSFS", "Enable try_umount for SUSFS"),
-    ("KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT", "KSU_SUSFS_TRY_UMOUNT", "Auto add bind mounts to try_umount"),
-    ("KSU_SUSFS_SPOOF_UNAME", "KSU_SUSFS", "Enable spoof_uname for SUSFS"),
-    ("KSU_SUSFS_ENABLE_LOG", "KSU_SUSFS", "Enable SUSFS kernel logging"),
-    ("KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS", "KSU_SUSFS", "Hide KSU and SUSFS symbols"),
-    ("KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG", "KSU_SUSFS", "Spoof cmdline or bootconfig"),
-    ("KSU_SUSFS_OPEN_REDIRECT", "KSU_SUSFS", "Enable open_redirect for SUSFS"),
-    ("KSU_SUSFS_SUS_MAP", "KSU_SUSFS", "Enable sus_map for SUSFS"),
-    ("KSU_SUSFS_SUS_SU", "KSU_SUSFS", "Enable sus_su for SUSFS"),
-]
-
-add_lines = ["", "# --- SUSFS Kconfig adaptado para KernelSU Oficial ---"]
-for sym, dep, desc in susfs_syms:
-    if not re.search(rf"^config\s+{sym}", kconfig_text, flags=re.M):
-        add_lines.append(f"config {sym}")
-        add_lines.append(f'	bool "{desc}"')
-        add_lines.append(f"	depends on {dep}")
-        add_lines.append("	default y")
-        add_lines.append("")
-
-if len(add_lines) > 2:
-    kconfig_path.write_text(kconfig_text + "
-".join(add_lines) + "
-", encoding="utf-8")
-
-makefile_path = ksu_dir / "Makefile"
-if makefile_path.exists():
-    mk_text = makefile_path.read_text(encoding="utf-8", errors="ignore")
-    susfs_mk = (
-        "
-# --- SUSFS flags para KernelSU Oficial ---
-"
-        "ccflags-y += -I$(srctree)/include/linux
-"
-        "ccflags-$(CONFIG_KSU_SUSFS) += -DCONFIG_KSU_SUSFS
-"
-    )
-    if "CONFIG_KSU_SUSFS" not in mk_text:
-        makefile_path.write_text(mk_text + susfs_mk, encoding="utf-8")
-
-inc_header = (
-    "
-#if defined(CONFIG_KSU_SUSFS)
-"
-    "#include <linux/susfs.h>
-"
-    "#include <linux/susfs_def.h>
-"
-    "#endif
-"
-)
-
-for c_file in ksu_dir.rglob("*.c"):
-    src = c_file.read_text(encoding="utf-8", errors="ignore")
-    orig_src = src
-
-    if c_file.name in ("ksu.c", "core_hook.c", "ksu_supercalls.c", "ksud.c", "sucompat.c", "throne_tracker.c"):
-        if "<linux/susfs.h>" not in src:
-            lines = src.splitlines(keepends=True)
-            ins_idx = 0
-            for idx, ln in enumerate(lines):
-                if ln.lstrip().startswith("#include"):
-                    ins_idx = idx + 1
-            lines.insert(ins_idx, inc_header)
-            src = "".join(lines)
-
-    if c_file.name in ("ksu.c", "ksu_supercalls.c") and "susfs_init(" not in src:
-        for init_fn in ("kernelsu_init(", "ksu_init("):
-            if init_fn in src:
-                p = src.find(init_fn)
-                b = src.find("{", p)
-                if b != -1:
-                    init_hook = (
-                        "
-#ifdef CONFIG_KSU_SUSFS
-"
-                        "	susfs_init();
-"
-                        "#endif
-"
-                    )
-                    src = src[:b + 1] + init_hook + src[b + 1:]
-                break
-
-    if "ksu_try_umount(" in src and "susfs_try_umount" not in src:
-        pattern = re.compile(r"(void\s+ksu_try_umount\s*\([^)]*\)\s*\{)")
-        if pattern.search(src):
-            umount_hook = (
-                "\1
-"
-                "#ifdef CONFIG_KSU_SUSFS_TRY_UMOUNT
-"
-                "	susfs_try_umount_all(uid);
-"
-                "#endif
-"
-            )
-            src = pattern.sub(umount_hook, src, count=1)
-
-    if src != orig_src:
-        c_file.write_text(src, encoding="utf-8")
-        print("Hooks SUSFS adaptados em:", c_file)
-PYEOF
-
-          REJ_COUNT=$(find . -name "*.rej" | wc -l)
-          if [ "$REJ_COUNT" -gt 0 ]; then
-            echo "Erro critico: Encontrados $REJ_COUNT arquivos .rej apos aplicar SUSFS."
-            find . -name "*.rej"
-            exit 1
-          fi
-
       - name: Generate zchip_optimize.fragment
         run: |
-          set -e
-          cd "$GITHUB_WORKSPACE/gki_kernel/common"
+          cd gki_kernel/common
           FRAG="arch/arm64/configs/zchip_optimize.fragment"
 
-          cat << 'EOF' > "$FRAG"
+          cat << 'EOF' > $FRAG
           CONFIG_LOCALVERSION="-Zeus-Kernel"
           # CONFIG_LOCALVERSION_AUTO is not set
 
-          # 1. KERNELSU OFICIAL ESTAVEL + FLAGS SUSFS
+          # 1. KERNELSU OFICIAL ESTAVEL
           CONFIG_KSU=y
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_SUS_OVERLAYFS=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-          CONFIG_KSU_SUSFS_SUS_MAP=y
-          CONFIG_KSU_SUSFS_SUS_SU=y
 
           # 2. GPU ADRENO 610 & SUBSISTEMA KGSL
           CONFIG_MSM_KGSL=y
@@ -361,30 +146,20 @@ PYEOF
           # CONFIG_LTO_CLANG_THIN is not set
           EOF
 
-          SUSFS_SYMS="KSU_SUSFS KSU_SUSFS_HAS_MAGIC_MOUNT KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT KSU_SUSFS_SUS_KSTAT KSU_SUSFS_SUS_OVERLAYFS KSU_SUSFS_TRY_UMOUNT KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT KSU_SUSFS_SPOOF_UNAME KSU_SUSFS_ENABLE_LOG KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG KSU_SUSFS_OPEN_REDIRECT KSU_SUSFS_SUS_MAP KSU_SUSFS_SUS_SU"
-          for sym in $SUSFS_SYMS; do
-            if ! grep -rqE "config[[:space:]]+${sym}([[:space:]]|$)" drivers/ fs/ include/ security/ arch/arm64/Kconfig 2>/dev/null; then
-              echo "Aviso: Simbolo CONFIG_${sym} ausente no Kconfig; removendo do fragmento."
-              sed -i "/^CONFIG_${sym}=/d" "$FRAG"
-            fi
-          done
-
-          sed -i '/zchip_optimize.fragment/d' build.config.gki.aarch64
           echo "FRAGMENT_CONFIG=arch/arm64/configs/zchip_optimize.fragment" >> build.config.gki.aarch64
 
       - name: Compile Optimized GKI Kernel Full LTO Mode
         run: |
-          set -e
           export CCACHE_DIR="/home/runner/.ccache"
           export CCACHE_MAXSIZE="10G"
           export CCACHE_COMPRESS=1
 
-          cd "$GITHUB_WORKSPACE/gki_kernel/common"
+          cd gki_kernel/common
           echo '#!/bin/sh' > scripts/setlocalversion
           echo 'echo "-Zeus-Kernel"' >> scripts/setlocalversion
           chmod +x scripts/setlocalversion
 
-          cd "$GITHUB_WORKSPACE/gki_kernel"
+          cd ..
           export CC="ccache clang"
           export CXX="ccache clang++"
           export LD=ld.lld
@@ -405,12 +180,10 @@ PYEOF
 
       - name: Package AnyKernel3, Stock Repack and Official Stable APK
         run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
+          cd $GITHUB_WORKSPACE
           KERNEL_IMG="gki_kernel/out/android13-5.15/dist/Image"
 
-          rm -rf AnyKernel3
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 AnyKernel3
+          git clone https://github.com/osm0sis/AnyKernel3 AnyKernel3
           cp "$KERNEL_IMG" AnyKernel3/Image
 
           cat << 'EOF' > AnyKernel3/anykernel.sh
@@ -419,7 +192,7 @@ PYEOF
 
           ### AnyKernel setup
           properties() { '
-          kernel.string=Zeus Kernel v3.1 (Full LTO + Official KernelSU Stable + SUSFS)
+          kernel.string=Zeus Kernel v3.1 (Full LTO + Official KernelSU Stable)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -453,8 +226,8 @@ PYEOF
           EOF
 
           cd AnyKernel3
-          zip -r9 "../Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip" * -x .git README.md
-          cd "$GITHUB_WORKSPACE"
+          zip -r9 "../Zeus-Kernel-Official-KSU-Anykernel.zip" * -x .git README.md
+          cd ..
 
           if [ -f "boot.zip" ]; then
             mkdir -p stock_extracted
@@ -462,7 +235,7 @@ PYEOF
             STOCK_BOOT="$(find stock_extracted -name '*.img' | head -n 1)"
 
             if [ -n "$STOCK_BOOT" ] && [ -f "$STOCK_BOOT" ]; then
-              MAGISK_URL=$(curl -fsSL "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+              MAGISK_URL=$(curl -s "https://api.github.com/repos/topjohnwu/Magisk/releases/latest" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
               curl -fL -o magisk.apk "$MAGISK_URL"
               unzip -p magisk.apk lib/x86_64/libmagiskboot.so > magiskboot
               chmod +x magiskboot
@@ -472,14 +245,15 @@ PYEOF
               cp "$ROOT_DIR/$STOCK_BOOT" ./boot.img
               ../magiskboot unpack boot.img
               cp "$ROOT_DIR/$KERNEL_IMG" ./kernel
-              ../magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-SUSFS-boot.img
+              ../magiskboot repack boot.img ../Zeus-Kernel-Official-KSU-boot.img
               cd "$ROOT_DIR"
 
               rm -rf boot_repack stock_extracted magisk.apk magiskboot
             fi
           fi
 
-          KSU_APK_URL=$(curl -fsSL "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_STABLE_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          # Baixa o APK oficial da mesma tag estavel (Latest Release, ex: v3.3.1)
+          KSU_APK_URL=$(curl -s "https://api.github.com/repos/tiann/KernelSU/releases/tags/${KSU_STABLE_TAG}" | jq -r '.assets[]? | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
           if [ -n "$KSU_APK_URL" ] && [ "$KSU_APK_URL" != "null" ]; then
             curl -fL -o "KernelSU-${KSU_STABLE_TAG}-Official.apk" "$KSU_APK_URL"
           fi
@@ -488,14 +262,13 @@ PYEOF
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          cd "$GITHUB_WORKSPACE"
-          TAG_NAME="zeus-gki-5.15-official-ksu-susfs-run-${{ github.run_number }}"
-          TITLE="Zeus Kernel GKI 5.15 Official KernelSU ${KSU_STABLE_TAG} + SUSFS (Build #${{ github.run_number }})"
-          FILES="Zeus-Kernel-Official-KSU-SUSFS-Anykernel.zip"
+          cd $GITHUB_WORKSPACE
+          TAG_NAME="zeus-gki-5.15-official-ksu-run-${{ github.run_number }}"
+          TITLE="Zeus Kernel GKI 5.15 Official KernelSU ${KSU_STABLE_TAG} (Build #${{ github.run_number }})"
+          FILES="Zeus-Kernel-Official-KSU-Anykernel.zip"
 
-          if [ -s "Zeus-Kernel-Official-KSU-SUSFS-boot.img" ]; then
-            FILES="$FILES Zeus-Kernel-Official-KSU-SUSFS-boot.img"
+          if [ -s "Zeus-Kernel-Official-KSU-boot.img" ]; then
+            FILES="$FILES Zeus-Kernel-Official-KSU-boot.img"
           fi
 
           if [ -s "KernelSU-${KSU_STABLE_TAG}-Official.apk" ]; then
@@ -505,5 +278,5 @@ PYEOF
           if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG_NAME" $FILES --repo "$GITHUB_REPOSITORY" --target main --title "$TITLE" --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU Oficial Estavel (${KSU_STABLE_TAG}), SUSFS e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
+            gh release create "$TAG_NAME" $FILES               --repo "$GITHUB_REPOSITORY"               --target main               --title "$TITLE"               --notes "Zeus Kernel 5.15 GKI (Full LTO) com KernelSU Oficial Estavel (${KSU_STABLE_TAG}) e otimizacoes de bateria, rede e jogos para Redmi Note 12 (tapas/topaz)."
           fi
